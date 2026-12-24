@@ -1,0 +1,6 @@
+{
+  "name": "family-pantry", "version": "1.0.2", "private": true,
+  "scripts": {"test":"node --test tests/*.test.cjs", "build":"node tools/build.cjs"},
+  "dependencies":{"@supabase/supabase-js":"2.121.0"},
+  "devDependencies":{"@electric-sql/pglite":"0.6.4"}
+}

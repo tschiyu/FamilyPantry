@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env*
+*.local
+*.log
+*.bak
+.DS_Store
+Thumbs.db
+Pantry-*.json
+__pycache__/
+*.pyc

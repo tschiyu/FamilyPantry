@@ -1,2 +1,99 @@
-# FamilyPantry
-Family Pantry
+# 日常食庫 V1.0.2
+
+以手機為主的繁體中文家庭庫存 App。前端使用原生 HTML、CSS、JavaScript，GitHub Pages 發佈網站，Supabase 負責 Email 登入與 PostgreSQL 資料。家人使用同一個網址，各有自己的密碼。
+
+## 先試用
+
+解壓完整 ZIP，雙擊 web/index.html，或用獨立的 FamilyPantry_V1.0.2_Demo.html。請用一般瀏覽器開啟，檔案預覽器可能不執行 JavaScript。範例從 13 項庫存開始，日期按第一次使用的當天計算。點右上人像可以清空、重載、匯出及匯入。此模式只存目前瀏覽器。更換網址、移除網頁資料或使用無痕模式都可能失去資料。
+
+## 一次性設定
+
+### 1. GitHub
+
+1. Windows 安裝 [Git for Windows](https://git-scm.com/download/win)，使用預設的 Git Credential Manager。初次授權可能需在瀏覽器登入 GitHub。安裝 [Python 3.10 以上](https://www.python.org/downloads/windows/)，勾選加入 PATH。用 py -3 --version 或 python --version 確認版本。無須額外安裝 Python 套件、Node.js 或 Supabase CLI。
+2. 建立或開啟 [tschiyu/FamilyPantry](https://github.com/tschiyu/FamilyPantry)，預設分支 main。可先勾 Add README，勿放其他專案。請使用支援 Pages 的帳號與倉庫可見性。網站檔案可公開讀取，勿把個資或密碼放入專案。
+3. Repository → Settings → Pages → Build and deployment → Source 選 GitHub Actions。若空倉庫暫無此選項，先新增 README 建立 main，或上傳後再開啟並重跑工作流程。
+4. 確認 Actions 已開啟。一般網址為 https://tschiyu.github.io/FamilyPantry/ ，若使用自訂網域請以實際 Pages 網址為準。建議用專屬網域或只放可信專案的 GitHub 帳號，避免同來源其他網頁讀取登入資訊。
+
+### 2. Supabase
+
+1. 在 [Supabase Dashboard](https://supabase.com/dashboard) 建立專用 Project，妥善保存 Database Password。保持 Data API 啟用且 public schema 可供 API 使用，勿公開 pantry_private。無須手動建表或執行 SQL。
+2. Authentication → Providers / Sign In → Email，開啟 Email + Password、允許新使用者註冊，建議保留 Confirm email。密碼至少 8 個字元。Authentication → URL Configuration，把 Site URL 和 Redirect URLs 都設為完整 Pages 網址，包含倉庫路徑與最後的 /。若有其他正式網域也需加入。
+3. **寄信必做**。Supabase 內建寄信限組織團隊成員。家人要收驗證信及重設密碼信，請在 Authentication 的 Emails / SMTP Settings 啟用 Custom SMTP，填入已驗證寄件者、SMTP Host、Port、Username、Password，依郵件服務商要求完成寄件網域驗證。使用預設驗證及重設範本，先對家人的實際信箱測試寄送。不要為了寄信把家人加為專案管理員。若沒有 SMTP，無法保證一般家庭信箱能收信。關閉驗證也無法解決忘記密碼寄信。
+4. Project → Connect 或 Settings → API Keys，取得 Project URL 與 Publishable key。只用 sb_publishable_ 開頭的金鑰。勿使用 secret key 或 service_role。
+5. Project → Connect → Session pooler → URI，使用連接埠 5432。複製完整連線字串，把 [YOUR-PASSWORD] 替換為資料庫密碼（不保留方括號），只對密碼做 URL 編碼。例如 @ 變 %40，# 變 %23，% 變 %25。可使用本機 PowerShell 的 [uri]::EscapeDataString() 處理，請勿把密碼交給網路編碼服務。結尾加 ?sslmode=require。不要使用 Transaction pooler 的 6543，也不要在此填入家庭登入密碼。
+
+### 3. GitHub 填三個欄位
+
+Repository → Settings → Secrets and variables → Actions。前兩項在 Variables → New repository variable，第三項在 Secrets → New repository secret。使用 Repository 層級，不要放在 Environment。
+
+| 位置 | 名稱 | 範例格式 |
+| --- | --- | --- |
+| Variables | SUPABASE_URL | https://PROJECT_REF.supabase.co |
+| Variables | SUPABASE_PUBLISHABLE_KEY | sb_publishable_... |
+| Secrets | SUPABASE_DB_URL | postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres?sslmode=require |
+
+主機以面板複製值為準，請勿照抄範例。三個值須屬同個專案。前兩項在網頁可見，第三項只在資料庫部署步驟讀取。限制 main 寫入者，審查工作流程與 SQL，勿執行陌生人提供的更新包。
+
+### 4. 如果遇到 Expected origin
+
+雙擊 `check_origin.bat`，按 Enter 檢查預設目錄。這個動作只讀本機 Git 設定。Fetch 與 Push 都應指向 `github.com/tschiyu/FamilyPantry`。支援一般 HTTPS、帶 GitHub 使用者名稱的 HTTPS、GitHub SSH，以及同一倉庫混用 HTTPS 與 SSH。工具會隱藏網址中的登入資訊。
+
+- 顯示 PASS 時，再雙擊 `update.bat`，按 Enter、Y、Enter。PASS 僅表示倉庫網址相符，尚未驗證遠端連線與權限。
+- 若指向其他倉庫、沒有 origin 或格式不符，請保留原目錄。執行 `update.bat`，按 Enter，確認新目錄後輸入 F 並按 Enter，再輸入 Y 並按 Enter。新目錄為 `D:\_GitHub_Owner_WorkSpace\_FamilyPantry_Github_clean`。原目錄及其未推送內容不會移入。下次更新請在第一個提示輸入這個新路徑。
+- 若新目錄已存在，請在第一個提示直接輸入先前成功使用的目錄，或另一個全新路徑。看不懂的 Git 網址不要自行覆寫，請勿分享含密碼或 Token 的網址。
+
+### 5. Windows 一鍵上傳
+
+1. 先建立 GitHub 倉庫，依上方設定 Pages、兩個 Variables 與一個 Secret。將完整 ZIP 解壓到例如 `D:\Release\FamilyPantry_V1.0.2`。請把發行包和 Git 工作目錄放在彼此以外的位置。
+2. 雙擊解壓根目錄的 `update.bat`。在 Git working directory 按 Enter 採用 `D:\_GitHub_Owner_WorkSpace\_FamilyPantry_Github`。也可輸入另一個專用路徑。首次可用新路徑或空目錄，工具會建立本機 Git 工作目錄並設定 origin。已有 clone 則檢查來源與推送網址。
+3. 核對 `https://github.com/tschiyu/FamilyPantry.git` 及 main，輸入 Y 後按 Enter。其他輸入均取消。第一次可能需要在瀏覽器授權 GitHub。工具同步遠端、核對版本及檔案、更新清單內的檔案、移除已追蹤的舊版 tools/update.sh、提交及一般推送，最後比對本機和遠端提交編號。
+4. 若已安裝並登入 GitHub CLI，會自動追蹤 deploy.yml 對應的執行結果。否則 Windows 會開啟 [Actions](https://github.com/tschiyu/FamilyPantry/actions)。確認 Family Pantry 的 build、database、deploy 都成功，再核對實際網站網址。GitHub 建議避免透過 Pages 傳送密碼，正式登入站的選用設定請見建置手冊第 8 頁。
+5. 僅需同步時，在解壓目錄的 PowerShell 執行 `.\update.bat --sync-only`，按 Enter 再輸入 Y。只抓取及快轉，不複製發行包、不提交、不推送。同版或較舊版本不會重複上傳。若只調整過 GitHub 設定，可到 Actions → Family Pantry → Run workflow 選 main 重新部署。
+6. 若遠端不符、工作目錄有修改、本機提交超前或分歧、已發佈 SQL 被改動，工具會停止。請先用 git status 和 git log 檢查並備份修改。若提交成功後因授權失敗未推送，先確認該提交及 origin 正確，排除權限問題後在該 Git 工作目錄執行 `git push origin main`。請勿強制推送。
+7. 要更新版本，請從新版發行包執行。請勿只複製批次檔或把整包解壓到 Git 倉庫。新版可覆蓋清單內已提交的自訂內容，更新前請先比對及備份。
+
+## 全家開始使用
+
+1. 第一位成員按「建立帳號」，完成 Email 驗證後登入，填暱稱，選「建立家庭」。新家庭沒有範例。點右上人像 → 成員與邀請 → 產生新邀請碼，複製給一位家人。
+2. 其他人各自用 Email 註冊，登入選「加入家庭」貼上邀請碼。邀請碼 24 小時內使用一次，下一位需再產生。若誤按建立家庭，管理員目前無法自行離開或轉讓，請勿替每位家人各建立一個家庭。
+3. 每個帳號可加入一個家庭。所有成員可共同編輯、匯出資料，管理員另可邀請、移除、改名、手動備份、還原及匯入。一般成員可退出。移除不會刪掉對方先前已匯出的檔案。
+4. 右上人像可改密碼、登出、立即同步。忘記密碼從登入頁寄連結，於瀏覽器開啟郵件連結，設定新密碼。公開網址允許其他訪客註冊並建立自己的家庭，未取得有效邀請碼無法加入你的家庭。可在全家完成註冊後到 Supabase 關閉新註冊，日後有新成員再開啟。
+
+## 操作要點
+
+- 庫存。中央 ＋ 新增，點品名修改或刪除，± 調數量。重量填每個單位的公克數，0 表示不計重。可選有／沒有模式。效期是本機日曆日，預設提前 3 天在 App 顯示，支援 0 至 90 天，無背景推播。
+- 採買。相同品名、分類、單位、單件克數和管理模式的批次合計未過期庫存，低於或等於最大門檻時提示補貨。可另外新增清單。買好確認入庫，留意不同效期分批。複製清單會附庫存充足的品項。
+- 食譜。12 道內建家常菜按偏好、時間、庫存與效期排序，採關鍵字配對，無外部生成式 AI。小孩估半份。貼上用料可用「雞蛋 2 顆、鮭魚 1 片」。多批同名、單位不符或自由句需人工核對，送出之前不扣庫存。
+- 分肉。輸入新購入的總克數和每包克數，餘量另成一筆。此功能會新增庫存，已入庫原料請先調整原紀錄，避免重複。
+- 本機轉雲端。先在體驗版清空範例、建立自己的庫存，再匯出 JSON。由管理員在雲端匯入。匯入會取代全家資料，非合併。
+
+## 同步、備份、更新
+
+- 每次寫入帶家庭 ID 和版本號。背景通常每 15 秒讀取新版本，對話框、分裝表單及部分輸入時暫停。版本過期會拒絕寫入並重讀，請核對後再操作。網路錯誤時先確認資料，避免重複入庫。
+- 每次資料變更前保留快照，最近 20 筆，另保留最近 5 筆手動備份。還原也先留一份。快照與主資料都在同一個 Supabase 專案，無法抵禦整個專案被刪除。建議定期匯出 JSON 到私人磁碟，勿推到 GitHub。備份僅含庫存、採買、提醒與最近異動，不含登入帳號、密碼或成員。每家庭以一份 JSON 管理，前端上限約 850 KB。
+- 後續新版本解壓到新資料夾，雙擊新版 update.bat，按 Enter 使用預設路徑，再按 Y。若完全無異動，不製造空提交，需要重新部署時在 Actions → Family Pantry → Run workflow 選 main。
+- 開啟時及每 5 分鐘檢查版本，有新版可點提示重新載入。請先儲存手上的修改。變更 SMTP、網域、資料庫密碼或金鑰仍需更新對應設定。
+- 若曾直接改過已提交的程式，新版會取代清單中同名檔案，請先比對。若直接在 GitHub 修改 main，推送後也會自動部署。回退前端時只還原 web 變更，以新 commit 送出，保留歷史 migration。
+
+## 開發與排錯
+
+Node.js 24，於解壓根目錄執行下列指令。無環境變數時 build 為本機體驗。若需雲端測試，先以環境變數設定 SUPABASE_URL、SUPABASE_PUBLISHABLE_KEY，並在 Supabase 加入本機 redirect。請勿將資料庫密碼放到網頁。
+
+    npm ci --ignore-scripts
+    npm test
+    npm run build
+    npx --yes http-server dist -p 8080 -c-1
+
+開啟 http://localhost:8080/ 。web/core.js 是庫存、配對、備份驗證邏輯，web/app.js 是互動及 Auth，web/style.css 是版面，tools/build.cjs 產生 dist 與固定版本 SDK。新資料表與函式調整請在 supabase/migrations 新增依序遞增的 12 至 14 位時間戳 SQL，例如 202701010001_add_note.sql，勿修改已部署的 SQL。SQL 以同一 transaction 套用，不要自行 COMMIT。新檔記得加入 tools/release-files.txt。調版時一併更新 .family-pantry、package.json、package-lock.json、web/config.js、update.bat 及 scripts/release.py 的 VERSION。維護者確認發行內容後執行 python scripts/release.py --seal 更新 release.json。使用者只需執行 update.bat。
+
+| 現象 | 檢查 |
+| --- | --- |
+| push 被拒絕 | GitHub 登入、origin、main 權限及 workflow 寫入權限。憑證問題排除後可再次執行。 |
+| build 失敗 | 兩個 Repository variables 名稱與內容，確認金鑰以 sb_publishable_ 開頭。 |
+| database 失敗 | Secret 是完整 Session pooler URI，密碼編碼、專案代碼、5432 與資料庫網路允許清單正確，專案未暫停。 |
+| deploy 失敗或 404 | Pages Source 已選 GitHub Actions、方案支援、分支 main、網址末尾有 / 。 |
+| 收不到信 | 檢查 SMTP 寄件者驗證、垃圾信、寄信限制、Auth Logs 及 Redirect URLs。 |
+| 找不到 pantry | 確認 database Job 成功、Data API 啟用、public 可見、網頁與資料庫對應相同 Supabase 專案。 |
+
+參考文件：[GitHub Pages 工作流程](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) · [Supabase 連線](https://supabase.com/docs/guides/database/connecting-to-postgres) · [寄信設定](https://supabase.com/docs/guides/auth/auth-smtp) · [金鑰](https://supabase.com/docs/guides/getting-started/api-keys) · [登入](https://supabase.com/docs/guides/auth/passwords)
