@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib, json, re
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.2"
+VERSION = "1.1.1"
 LOCK = "release.json"
 FILES = (ROOT / "tools/release-files.txt").read_text(encoding="utf-8").splitlines()
 BINARY = {".png", ".webp", ".pdf"}

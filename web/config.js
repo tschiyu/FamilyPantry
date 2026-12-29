@@ -1,1 +1,1 @@
-window.CONFIG = { version: '1.0.2', url: '', key: '' };
+window.CONFIG = { version: '1.1.1', url: '', key: '' };

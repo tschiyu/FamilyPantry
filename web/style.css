@@ -775,3 +775,278 @@ ol {
     padding-inline: 7px;
   }
 }
+
+/* Meal planner */
+.mealhead h1 {
+  font-size: clamp(21px, 6vw, 26px);
+}
+.mealhead .choices {
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 30px;
+  gap: 0;
+}
+.mealhead .choices span {
+  padding: 7px 13px;
+  font-size: 14px;
+}
+.modepick {
+  margin: 18px 0 14px;
+}
+.modepick .choices span {
+  padding: 12px 3px;
+  border-radius: 14px;
+}
+.modepick small,
+.tray small,
+.pantry-note {
+  text-align: center;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.modepick:has([value='stock']:checked) .allow,
+.modepick:has([value='shop']:checked) .only {
+  display: none;
+}
+.tray {
+  background: #f4f0e5;
+  border-radius: 20px;
+  padding: 12px 14px;
+}
+.tray .grid + .grid {
+  margin-top: 10px;
+}
+.portions label {
+  margin: 0 0 4px;
+  font-weight: 650;
+  color: var(--g);
+}
+.portions > div {
+  display: grid;
+  grid-template-columns: 32% 36% 32%;
+  align-items: center;
+  background: #fffef9;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+}
+.portions input {
+  border: none;
+  padding: 0;
+  text-align: center;
+  font-weight: bold;
+  font-size: 18px;
+  margin: 0;
+  min-height: 42px;
+  appearance: textfield;
+  min-width: 0;
+}
+.portions input::-webkit-inner-spin-button,
+.portions input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.portions button {
+  height: 44px;
+}
+.portions button:disabled {
+  opacity: 0.28;
+}
+.portions svg {
+  width: 18px;
+}
+#recipe fieldset {
+  margin: 10px 0 0;
+}
+#recipe legend {
+  margin: 0;
+}
+#recipe .primary {
+  margin-top: 16px;
+}
+.manual {
+  margin: 20px 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+summary {
+  cursor: pointer;
+  color: var(--g);
+  font-weight: 650;
+}
+.mealmeta {
+  font-size: 14px;
+  color: var(--muted);
+}
+.mealstatus {
+  background: #e5efdd;
+  color: var(--g);
+  font-weight: 650;
+  padding: 12px 14px;
+  border-radius: 14px;
+  margin: 12px 0 5px;
+}
+.mealstatus.shortage {
+  background: #ffebcd;
+  color: #93410c;
+}
+.mealstatus small {
+  color: inherit;
+}
+.menubar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.course {
+  padding: 11px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  margin: 6px 0 9px;
+  background: #fffef9;
+}
+.course summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.course summary::-webkit-details-marker {
+  display: none;
+}
+.course .food {
+  width: 46px;
+  height: 46px;
+}
+.course summary > svg {
+  margin-left: auto;
+  width: 17px;
+}
+.course[open] summary > svg {
+  transform: rotate(180deg);
+}
+.course small {
+  font-size: 13px;
+}
+.course p {
+  margin: 12px 0 5px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  color: var(--orange);
+}
+.course ol {
+  margin: 7px 0;
+  font-size: 15px;
+}
+#recipe .choices input {
+  min-height: 0;
+  height: 100%;
+  z-index: 1;
+}
+@media (max-width: 355px) {
+  .mealhead .choices span {
+    padding-inline: 9px;
+  }
+  .tray {
+    padding: 10px;
+  }
+  .course {
+    padding: 8px;
+  }
+  .course strong {
+    font-size: 15px;
+  }
+}
+.shelfLink {
+  margin: 12px 0 0;
+  width: 100%;
+  padding: 10px 14px;
+  background: #f5eddc;
+  color: #724921;
+  border-radius: 14px;
+  font-size: 15px;
+}
+.shelfLink span {
+  margin-left: auto;
+  font-weight: 500;
+  font-size: 14px;
+}
+.shelfLink svg {
+  width: 19px;
+}
+.modepick {
+  margin-top: 12px;
+}
+.cookfilters {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+.cookfilters button {
+  border-radius: 11px;
+  background: var(--soft);
+  font-size: 14px;
+  padding: 9px 0;
+}
+.cookfilters .on {
+  background: var(--g);
+  color: white;
+}
+.shelf .top {
+  gap: 6px;
+  margin: 12px 0;
+}
+.shelf label,
+.shelf small {
+  margin: 0;
+  font-size: 13px;
+}
+.shelf small {
+  text-align: right;
+}
+.bookRow .genre {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 14px;
+  background: #ebf1df;
+  color: #376337;
+}
+.genre.g2 {
+  background: #faecd2;
+  color: #895221;
+}
+.genre.g3 {
+  background: #ffe6dc;
+  color: #974127;
+}
+.genre.g4 {
+  background: #e2f0f2;
+  color: #2b5f6d;
+}
+.genre.g6,
+.genre.g7 {
+  background: #f5e9d9;
+  color: #745033;
+}
+.bookRow .ready {
+  color: #21693c;
+}
+.recipeRef {
+  display: inline-block;
+  color: var(--g);
+  text-underline-offset: 4px;
+  font-size: 14px;
+  padding: 6px 0;
+}
+@media (max-width: 359px) {
+  .shelf .top {
+    flex-wrap: wrap;
+  }
+  .shelfLink span {
+    font-size: 13px;
+  }
+}

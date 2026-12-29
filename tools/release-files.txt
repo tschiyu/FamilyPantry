@@ -12,6 +12,7 @@ scripts/update.py
 supabase/migrations/202612240001_pantry.sql
 tests/core.test.cjs
 tests/database.test.cjs
+tests/menu.test.cjs
 tools/build.cjs
 tools/migrate.sh
 tools/release-files.txt
