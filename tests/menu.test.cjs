@@ -503,3 +503,99 @@ test('Saved inventory combinations can be priced against empty stock. Reject mal
   ])
     assert(!P.valid({ ...d, kitchen: bad }));
 });
+
+test('weekly reservations allocate each batch once and avoid food expiring before planned meals', () => {
+  const d = P.empty();
+  d.items = [P.item('鮭魚', 0, 3, '片', 0, 1), P.item('鮭魚', 0, 1, '片', 0, 4)];
+  const make = (day, meal) => P.setPlan(d, { day, meal, adult: 2, kids: 0, names: ['香煎鮭魚'] });
+  const e = make(P.date(), '午餐');
+  const e2 = make(P.date(1), '晚餐');
+  make(P.date(2), '早餐');
+  const before = JSON.stringify(d),
+    s = P.scheduled(d);
+  assert.equal(s.plans.length, 3);
+  assert.deepEqual(
+    s.plans.map((p) => p.toBuy.reduce((n, x) => n + x.missing, 0)),
+    [0, 0, 2],
+  );
+  assert.equal(
+    [...s.reserved.values()].reduce((n, x) => n + x.amount, 0),
+    4,
+  );
+  assert.equal(JSON.stringify(d), before);
+  const available = P.available(d);
+  assert(!available.items.some((x) => x.qty > 0));
+  assert(P.valid(d));
+  const rows = P.resolvePlan(d, e);
+  assert.equal(P.budget(d, rows, { reserved: P.reservedExcept(s, e.id) }).toBuy.length, 0);
+  P.removePlan(d, e2.id);
+  assert.equal(P.scheduled(d).plans[1].toBuy[0].missing, 1);
+});
+test('week demand respects dates, unknown amounts and avoids double shopping quantities', () => {
+  const d = P.empty();
+  d.items = [{ ...P.item('鮭魚', 0, 1, '包', 0, 4), toggle: true }];
+  const start = P.weekStart(),
+    day = P.date();
+  P.setPlan(d, { day, meal: '早餐', adult: 2, kids: 0, names: ['香煎鮭魚'] });
+  P.setPlan(d, { day, meal: '宵夜', adult: 2, kids: 0, names: ['香煎鮭魚'] });
+  const b = P.weeklyBudget(d, start);
+  assert.equal(b.pending[0].pending, 4);
+  assert(!b.toBuy.length);
+  d.items = [];
+  const k = P.weeklyBudget(d, start);
+  assert.equal(k.toBuy[0].missing, 4);
+  P.addMissing(d, k.toBuy);
+  P.addMissing(d, k.toBuy);
+  assert.equal(d.shopping[0].qty, 4);
+  assert.equal(P.weeklyBudget(d, P.dayAdd(start, 7)).plans.length, 0);
+});
+test('completion records actual date, meal, family member and releases reservation without repeat cooking', () => {
+  const d = P.demo(),
+    e = P.setPlan(d, { day: P.date(), meal: '宵夜', adult: 2, kids: 0, names: ['香煎鮭魚'] });
+  const before = structuredClone(d),
+    rows = P.resolvePlan(d, e),
+    s = P.scheduled(d),
+    b = P.budget(d, rows, { reserved: P.reservedExcept(s, e.id) });
+  P.consume(d, b.uses, {});
+  P.completePlan(d, e.id, rows, { meal: e.meal, adult: 2, kids: 0, author: '家人' });
+  assert.equal(P.calendar(d).entries[0].done, true);
+  assert.equal(P.scheduled(d).plans.length, 0);
+  assert.equal(P.kitchen(d).history[0].meal, '宵夜');
+  assert.throws(() => P.completePlan(d, e.id, rows, {}));
+  P.prepareUndo(before, d, '烹調');
+  assert(P.valid(d));
+  P.restoreStock(d);
+  assert.deepEqual(d, before);
+});
+test('member ratings are individual, change recommendation scores and can be removed', () => {
+  const d = P.demo(),
+    name = '香煎鮭魚',
+    score = () => P.recipes(d, 2, 120).find((r) => r.name === name).score;
+  const before = score();
+  P.rate(d, name, 'a', 5);
+  assert(score() > before);
+  P.rate(d, name, 'b', 1);
+  assert.deepEqual(P.rating(d, name), { count: 2, average: 3 });
+  assert.equal(score(), before);
+  P.rate(d, name, 'a', 4);
+  assert.equal(P.rating(d, name).average, 2.5);
+  P.rate(d, name, 'b', 0);
+  assert.equal(P.rating(d, name).average, 4);
+  assert(P.valid(d));
+});
+test('future planned recipes reduce auto recommendation scores within the selected repeat window', () => {
+  const d = P.demo(),
+    name = '香煎鮭魚';
+  const day = P.date();
+  P.setPlan(d, { day, meal: '早餐', adult: 2, kids: 0, names: [name] });
+  const view = P.available(d);
+  view.planFor = { day: P.date(1) };
+  const r = () => P.recipes(view, 2, 120).find((r) => r.name === name).score;
+  const limited = r();
+  view.kitchen = { repeat: 0 };
+  assert(r() > limited);
+  assert.throws(() =>
+    P.setPlan(d, { day: '2026-02-31', meal: '午餐', adult: 2, kids: 0, names: [name] }),
+  );
+  assert(!P.valid({ ...d, planner: { entries: [{}], ratings: [] } }));
+});

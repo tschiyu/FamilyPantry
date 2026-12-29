@@ -71,6 +71,388 @@ const Pantry = (() => {
     d.items[3].toggle = true;
     return d;
   }
+  const openStates = ['未開封', '已開封', '剩一半', '快用完'];
+  const stockInfo = (d) => ({ common: [], photos: [], ...d.stockInfo });
+  const imageOK = (s) =>
+    typeof s === 'string' &&
+    s.length <= 16000 &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(s);
+  const metaOK = (d) => {
+    const s = stockInfo(d);
+    return (
+      (d.stockInfo === undefined ||
+        (d.stockInfo && typeof d.stockInfo === 'object' && !Array.isArray(d.stockInfo))) &&
+      Array.isArray(s.common) &&
+      s.common.length <= 80 &&
+      s.common.every(
+        (x) =>
+          x &&
+          typeof x.name === 'string' &&
+          x.name.trim() &&
+          x.name.length <= 60 &&
+          Number.isInteger(x.cat) &&
+          x.cat >= 0 &&
+          x.cat <= 4 &&
+          typeof x.location === 'string' &&
+          x.location.length <= 60,
+      ) &&
+      new Set(s.common.map((x) => JSON.stringify([normalize(x.name), x.cat]))).size === s.common.length &&
+      Array.isArray(s.photos) &&
+      s.photos.length <= 30 &&
+      s.photos.every(
+        (x) =>
+          Array.isArray(x) &&
+          x.length === 2 &&
+          typeof x[0] === 'string' &&
+          x[0].length <= 90 &&
+          imageOK(x[1]),
+      ) &&
+      new Set(s.photos.map((x) => x[0])).size === s.photos.length
+    );
+  };
+  const stockGroup = (x) => JSON.stringify([normalize(x.name), x.cat]);
+  function groupStock(items) {
+    const groups = new Map();
+    for (const x of items) {
+      const k = stockGroup(x);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(x);
+    }
+    return [...groups.values()].map((batches) => [...batches].sort((a, b) => left(a) - left(b)));
+  }
+  function groupAmounts(batches) {
+    const sums = new Map();
+    let presence = false;
+    for (const x of batches) {
+      if (!x.qty) continue;
+      if (x.toggle) presence = true;
+      else sums.set(x.unit, (sums.get(x.unit) || 0) + x.qty);
+    }
+    return (
+      [...sums]
+        .map(([u, n]) => n + ' ' + u)
+        .concat(presence ? [sums.size ? '另有未計量' : '有'] : [])
+        .join('、') || '沒有'
+    );
+  }
+  function parseBatch(text, cat, location = '') {
+    if (typeof text !== 'string' || !Number.isInteger(cat) || cat < 0 || cat > 4)
+      throw Error('請確認新增內容及分類。');
+    const lines = text
+      .split(/[\n,，、；;]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!lines.length || lines.length > 80) throw Error('每次請輸入 1～80 項食材。');
+    return lines.map((line, i) => {
+      const m =
+        line.match(/^(.+?)\s+(\d+)\s*([^\d\s]{0,8})$/u) ||
+        line.match(/^(.+?)(\d+)\s*(包|盒|顆|塊|片|袋|瓶|根|把|條|份|罐|克|公斤|毫升|公升|[gG]|kg|ml)$/u);
+      // A space allows custom units; without a space only common unit suffixes are parsed.
+      if (
+        /[+-]\d+(?:\s*(?:包|盒|顆|塊|片|袋|瓶|根|把|條|份|罐|克|公斤|毫升|公升|g|kg|ml)|$)|\d[.。]\d/u.test(
+          line,
+        ) ||
+        (!m && /\s+\d+(?:\s+\d+|\s+\S{9,})/u.test(line))
+      )
+        throw Error('第 ' + (i + 1) + ' 項請使用整數數量。');
+      const name = (m ? m[1] : line).trim(),
+        qty = m ? +m[2] : 1,
+        unit = m ? m[3] || '份' : '份';
+      if (!name || name.length > 60 || !Number.isInteger(qty) || qty < 0 || qty > 999999)
+        throw Error('第 ' + (i + 1) + ' 項品名或數量有誤。');
+      return { ...item(name, cat, qty, unit, 0), toggle: !m, location: location.trim(), opened: '' };
+    });
+  }
+  function setCommon(d, x, yes) {
+    const s = stockInfo(d);
+    s.common = s.common.filter((t) => stockGroup(t) !== stockGroup(x));
+    if (yes) {
+      if (s.common.length >= 80) throw Error('常用食材最多 80 項，請先移除不需要的項目。');
+      s.common.unshift({ name: x.name, cat: x.cat, location: x.location || '' });
+    }
+    d.stockInfo = s;
+  }
+  function setImage(d, name, image) {
+    const s = stockInfo(d),
+      key = normalize(name);
+    s.photos = s.photos.filter((x) => x[0] !== key);
+    if (image) {
+      if (!imageOK(image)) throw Error('圖片格式或容量有誤。');
+      if (s.photos.length >= 30) throw Error('自訂照片最多 30 張，請先移除不需要的照片。');
+      s.photos.push([key, image]);
+    }
+    d.stockInfo = s;
+  }
+  const customImage = (d, name) => stockInfo(d).photos.find((x) => x[0] === normalize(name))?.[1] || '';
+  const bytes = (x) => new TextEncoder().encode(JSON.stringify(x)).length;
+  // Only the immediately preceding inventory-related save can be undone. Never roll back a later family edit.
+  function prepareUndo(before, after, label) {
+    delete after.undoStock;
+    const keys = ['items', 'shopping', 'stockInfo', 'kitchen', 'planner'];
+    const changed = keys.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+    if (
+      !changed.some((k) => k !== 'kitchen') &&
+      JSON.stringify(kitchen(before).history) === JSON.stringify(kitchen(after).history)
+    )
+      return;
+    const previous = Object.fromEntries(
+      changed.map((k) => [k, before[k] === undefined ? null : structuredClone(before[k])]),
+    );
+    after.undoStock = { label, previous };
+    if (bytes(after.undoStock) > 240000 || bytes(after) >= 849000) delete after.undoStock;
+  }
+  function restoreStock(d) {
+    if (!d.undoStock) throw Error('目前沒有可以復原的操作。');
+    for (const [k, v] of Object.entries(d.undoStock.previous)) {
+      if (v === null) delete d[k];
+      else d[k] = structuredClone(v);
+    }
+    delete d.undoStock;
+  }
+  function undoOK(d) {
+    if (d.undoStock === undefined) return true;
+    const u = d.undoStock;
+    if (
+      !u ||
+      typeof u.label !== 'string' ||
+      u.label.length > 180 ||
+      !u.previous ||
+      typeof u.previous !== 'object' ||
+      Array.isArray(u.previous) ||
+      !Object.keys(u.previous).length ||
+      !Object.keys(u.previous).every((k) =>
+        ['items', 'shopping', 'stockInfo', 'kitchen', 'planner'].includes(k),
+      ) ||
+      bytes(u) > 240000
+    )
+      return false;
+    const old = { ...d };
+    restoreStock(old);
+    return valid(old);
+  }
+
+  const mealTypes = ['早餐', '午餐', '晚餐', '宵夜'];
+  const calendar = (d) => ({ entries: [], ratings: [], ...d?.planner });
+  const dayOK = (s) =>
+    typeof s === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+    Number.isFinite(Date.parse(s)) &&
+    new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
+  const dayAdd = (s, n) =>
+    new Date(Date.parse(s + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const weekStart = (s = date()) => dayAdd(s, -((new Date(s + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const namesOK = (a) =>
+    Array.isArray(a) &&
+    a.length > 0 &&
+    a.length <= 9 &&
+    new Set(a).size === a.length &&
+    a.every((n) => typeof n === 'string' && n.length > 0 && n.length <= 90);
+  const portionOK = (e) =>
+    Number.isInteger(e.adult) &&
+    e.adult >= 1 &&
+    e.adult <= 12 &&
+    Number.isInteger(e.kids) &&
+    e.kids >= 0 &&
+    e.kids <= 12;
+  function plannerOK(d) {
+    if (d.planner === undefined) return true;
+    if (!d.planner || typeof d.planner !== 'object' || Array.isArray(d.planner)) return false;
+    const p = calendar(d),
+      entries = p.entries,
+      ratings = p.ratings;
+    return (
+      Array.isArray(entries) &&
+      entries.length <= 420 &&
+      entries.every(
+        (e) =>
+          e &&
+          typeof e.id === 'string' &&
+          /^[\da-f-]{36}$/i.test(e.id) &&
+          dayOK(e.day) &&
+          mealTypes.includes(e.meal) &&
+          portionOK(e) &&
+          namesOK(e.names) &&
+          typeof e.done === 'boolean' &&
+          (!e.done || dayOK(e.cookedDay)),
+      ) &&
+      new Set(entries.map((e) => e.id)).size === entries.length &&
+      new Set(entries.map((e) => e.day + '|' + e.meal)).size === entries.length &&
+      Array.isArray(ratings) &&
+      ratings.length <= 2000 &&
+      ratings.every(
+        (r) =>
+          r &&
+          typeof r.name === 'string' &&
+          r.name.length > 0 &&
+          r.name.length <= 90 &&
+          typeof r.by === 'string' &&
+          r.by.length > 0 &&
+          r.by.length <= 80 &&
+          Number.isInteger(r.score) &&
+          r.score >= 1 &&
+          r.score <= 5,
+      ) &&
+      new Set(ratings.map((r) => JSON.stringify([r.name, r.by]))).size === ratings.length
+    );
+  }
+  function setPlan(d, data) {
+    const p = calendar(d),
+      existing = p.entries.find((e) => e.day === data.day && e.meal === data.meal);
+    if (existing?.done) throw Error('這餐已記錄烹調，請選擇其他餐別。');
+    if (data.id && existing?.id !== data.id) throw Error('菜單已變更，請重新開啟。');
+    if (!existing && p.entries.length >= 420)
+      throw Error('菜單已達 420 餐上限，請先移除不需要的舊計畫。');
+    const e = {
+      id: existing?.id || id(),
+      day: data.day,
+      meal: data.meal,
+      adult: +data.adult,
+      kids: +data.kids,
+      names: [...data.names],
+      done: false,
+    };
+    if (
+      !dayOK(e.day) ||
+      e.day < date() ||
+      e.day > date(180) ||
+      !mealTypes.includes(e.meal) ||
+      !portionOK(e) ||
+      !namesOK(e.names)
+    )
+      throw Error('請核對日期、餐別、人數與料理。可安排未來 180 天。');
+    const rows = resolvePlan(d, e);
+    if (rows.length !== e.names.length) throw Error('食譜不存在，請重新選擇。');
+    if (rows.filter((r) => r.soup).length > 3 || rows.filter((r) => !r.soup).length > 6)
+      throw Error('每餐最多 6 菜 3 湯。');
+    p.entries = p.entries.filter((t) => t.id !== e.id).concat(e);
+    d.planner = p;
+    return e;
+  }
+  function removePlan(d, id) {
+    const p = calendar(d),
+      e = p.entries.find((t) => t.id === id);
+    if (!e) throw Error('找不到這餐。');
+    p.entries = p.entries.filter((t) => t.id !== id);
+    d.planner = p;
+  }
+  function rate(d, name, by, score) {
+    const p = calendar(d);
+    p.ratings = p.ratings.filter((r) => r.name !== name || r.by !== by);
+    if (score) {
+      if (!Number.isInteger(score) || score < 1 || score > 5 || p.ratings.length >= 2000)
+        throw Error('請確認評分（1～5 星）及資料容量。');
+      p.ratings.push({ name, by, score });
+    }
+    d.planner = p;
+  }
+  function rating(d, name) {
+    const all = calendar(d).ratings.filter((r) => r.name === name);
+    return {
+      count: all.length,
+      average: all.length ? all.reduce((n, r) => n + r.score, 0) / all.length : 0,
+    };
+  }
+  function resolvePlan(d, e) {
+    const book = new Map(recipes(d, +e.adult + +e.kids / 2, 120, '', 'restore').map((r) => [r.name, r]));
+    return e.names.map((n) => book.get(n)).filter(Boolean);
+  }
+  function scheduled(d) {
+    const entries = calendar(d)
+      .entries.filter((e) => !e.done && e.day >= date())
+      .sort(
+        (a, b) => a.day.localeCompare(b.day) || mealTypes.indexOf(a.meal) - mealTypes.indexOf(b.meal),
+      );
+    const reserved = new Map(),
+      unknown = new Set(),
+      plans = [],
+      books = new Map();
+    for (const e of entries) {
+      const size = e.adult + e.kids / 2;
+      if (!books.has(size))
+        books.set(size, new Map(recipes(d, size, 120, '', 'restore').map((r) => [r.name, r])));
+      const rows = e.names.map((n) => books.get(size).get(n)).filter(Boolean);
+      const b = budget(d, rows, { reserved, day: e.day });
+      for (const u of b.uses) {
+        const previous = reserved.get(u.id);
+        reserved.set(u.id, { ...u, amount: (previous?.amount || 0) + u.amount });
+      }
+      for (const u of b.manual) unknown.add(u.id);
+      plans.push({
+        entry: e,
+        rows,
+        unresolved: e.names.filter((n) => !rows.some((r) => r.name === n)),
+        ...b,
+      });
+    }
+    return { plans, reserved, unknown };
+  }
+  function reservedExcept(s, id) {
+    const map = new Map(s.reserved);
+    if (id)
+      for (const u of s.plans.find((p) => p.entry.id === id)?.uses || []) {
+        const prev = map.get(u.id),
+          amount = (prev?.amount || 0) - u.amount;
+        if (amount > 0) map.set(u.id, { ...prev, amount });
+        else map.delete(u.id);
+      }
+    return map;
+  }
+  function weeklyBudget(d, start, s = scheduled(d)) {
+    const end = dayAdd(start, 6),
+      plans = s.plans.filter((p) => p.entry.day >= start && p.entry.day <= end),
+      items = new Map();
+    for (const p of plans)
+      for (const x of p.items) {
+        if (!items.has(x.key))
+          items.set(x.key, {
+            key: x.key,
+            name: x.name,
+            unit: x.unit,
+            qty: 0,
+            reserved: 0,
+            missing: 0,
+            pending: 0,
+          });
+        const t = items.get(x.key);
+        t.qty += x.qty;
+        t.reserved += x.qty - x.missing;
+        t.missing += x.unknown ? 0 : x.missing;
+        t.pending += x.unknown ? x.missing : 0;
+      }
+    const sorted = [...items.values()].sort(
+      (a, b) =>
+        Number(b.missing > 0) - Number(a.missing > 0) ||
+        Number(b.pending > 0) - Number(a.pending > 0) ||
+        a.name.localeCompare(b.name, 'zh-TW'),
+    );
+    return {
+      plans,
+      items: sorted,
+      toBuy: sorted.filter((x) => x.missing > 0),
+      pending: sorted.filter((x) => x.pending > 0),
+    };
+  }
+  // Derive availability without mutating real inventory. Exact reservations retain the original batch IDs in scheduled().
+  function available(d, id = null, day = date(), s = scheduled(d)) {
+    const copy = structuredClone(d),
+      uses = [...reservedExcept(s, id).values()];
+    if (uses.length) consume(copy, uses, {});
+    copy.items = copy.items.filter((x) => !x.expiry || x.expiry >= day);
+    return copy;
+  }
+  function completePlan(d, id, rows, info) {
+    const p = calendar(d),
+      entry = id ? p.entries.find((t) => t.id === id) : null;
+    if (id && (!entry || entry.done)) throw Error('這餐已煮過或已取消。');
+    if (entry) {
+      entry.done = true;
+      entry.cookedDay = date();
+      entry.names = rows.map((r) => r.name);
+      d.planner = p;
+    }
+    recordCooking(d, rows, { ...info, planId: id || undefined });
+  }
+
   function valid(d) {
     const int = (n, max = 999999) => Number.isInteger(n) && n >= 0 && n <= max;
     const str = (s, n = 100) => typeof s === 'string' && s.length <= n;
@@ -87,6 +469,9 @@ const Pantry = (() => {
     return (
       d?.schema === 1 &&
       validKitchen(d) &&
+      plannerOK(d) &&
+      metaOK(d) &&
+      undoOK(d) &&
       int(d.days, 90) &&
       [d.items, d.shopping, d.log].every(Array.isArray) &&
       new Set([...d.items, ...d.shopping].map((x) => x?.id)).size ===
@@ -103,6 +488,8 @@ const Pantry = (() => {
               !!x.packUnit &&
               !x.toggle)) &&
           str(x.note, 160) &&
+          (x.location === undefined || str(x.location, 60)) &&
+          (x.opened === undefined || x.opened === '' || openStates.includes(x.opened)) &&
           typeof x.toggle === 'boolean' &&
           (!x.toggle || x.qty <= 1) &&
           str(x.expiry) &&
@@ -156,19 +543,26 @@ const Pantry = (() => {
           x.cat === source.cat &&
           x.unit === source.unit &&
           !x.toggle &&
+          !openStates.slice(1).includes(x.opened) &&
+          (x.location || '') === (source.location || '') &&
           !x.grams &&
           !x.packSize &&
           !source.grams &&
           !source.packSize &&
           x.expiry === expiry,
       );
-    if (target && (!target.qty || target.expiry === expiry)) {
+    if (
+      target &&
+      (!target.qty || (target.expiry === expiry && !openStates.slice(1).includes(target.opened)))
+    ) {
+      if (!target.qty && target.opened) target.opened = '';
       target.qty = target.toggle ? 1 : target.qty + qty;
       target.expiry = expiry;
     } else {
       d.items.push({
         ...item(source.name, source.cat, qty, source.unit, source.grams || 0),
         expiry,
+        ...(source.location ? { location: source.location } : {}),
         toggle: !!source.toggle,
         ...(source.packSize ? { packSize: source.packSize, packUnit: source.packUnit } : {}),
       });
@@ -2742,16 +3136,23 @@ const Pantry = (() => {
       names(k.stars, 500) &&
       Array.isArray(k.saved) &&
       k.saved.length <= 60 &&
-      k.saved.every(
-        (s) => s && names(s.names, 9) && s.names.length && ['午餐', '晚餐'].includes(s.meal),
-      ) &&
+      k.saved.every((s) => s && names(s.names, 9) && s.names.length && mealTypes.includes(s.meal)) &&
       Array.isArray(k.history) &&
       k.history.length <= 120 &&
-      k.history.every((s) => s && names(s.names, 9) && /^\d{4}-\d\d-\d\d$/.test(s.day)) &&
+      k.history.every(
+        (s) =>
+          s &&
+          names(s.names, 9) &&
+          dayOK(s.day) &&
+          (s.meal === undefined || mealTypes.includes(s.meal)) &&
+          (s.adult === undefined || portionOK(s)) &&
+          (s.author === undefined || (typeof s.author === 'string' && s.author.length <= 40)) &&
+          (s.planId === undefined || typeof s.planId === 'string'),
+      ) &&
       (!pref ||
         (['stock', 'shop'].includes(pref.source) &&
           [20, 40, 120].includes(pref.time) &&
-          ['午餐', '晚餐'].includes(pref.meal) &&
+          mealTypes.includes(pref.meal) &&
           typeof pref.strict === 'boolean' &&
           [pref.adult, pref.kids, pref.mains, pref.soups].every(
             (n) => Number.isInteger(n) && n >= 0 && n <= 12,
@@ -2774,9 +3175,9 @@ const Pantry = (() => {
     if (key !== 'auto') k.aliases.push([n, key]);
     d.kitchen = k;
   }
-  function recordCooking(d, rows) {
+  function recordCooking(d, rows, info = {}) {
     const k = kitchen(d);
-    k.history = [{ day: date(), names: rows.map((r) => r.name) }, ...k.history].slice(0, 120);
+    k.history = [{ day: date(), names: rows.map((r) => r.name), ...info }, ...k.history].slice(0, 120);
     d.kitchen = k;
   }
   function fits(plan, f) {
@@ -2874,6 +3275,26 @@ const Pantry = (() => {
       .map((x) => x.trim())
       .filter(Boolean);
 
+    const opinions = new Map();
+    for (const r of calendar(d).ratings) {
+      const a = opinions.get(r.name) || [0, 0];
+      a[0] += r.score;
+      a[1]++;
+      opinions.set(r.name, a);
+    }
+    const upcoming = new Set(
+      d.planFor && k.repeat
+        ? calendar(d)
+            .entries.filter(
+              (e) =>
+                !e.done &&
+                e.id !== d.planFor.id &&
+                e.day >= dayAdd(d.planFor.day, 1 - k.repeat) &&
+                e.day <= dayAdd(d.planFor.day, k.repeat - 1),
+            )
+            .flatMap((e) => e.names)
+        : [],
+    );
     const avoidKeys = new Set(avoid.flatMap((t) => foodGroups.get(t) || [food(d, t)]));
     return pool
       .map(([name, min, ingredients, steps, category, url, source], index) => {
@@ -2908,6 +3329,11 @@ const Pantry = (() => {
           ? parts.filter((p) => p.stock.some((t) => left(t) <= d.days)).map((p) => p.name)
           : [];
         if (recent.has(name)) score -= 36;
+        if (upcoming.has(name)) score -= 30;
+        if (opinions.has(name)) {
+          const [sum, count] = opinions.get(name);
+          score += (sum / count - 3) * 6;
+        }
         if (k.stars.includes(name)) score += 2;
         const wishes = [
           ...new Set(
@@ -2955,7 +3381,7 @@ const Pantry = (() => {
       );
   }
   // Rebuild the shopping gap and the deduction from the same totals, even on reopening a menu.
-  function budget(d, rows) {
+  function budget(d, rows, options = {}) {
     const stock = supplies(d),
       sums = new Map(),
       uses = [];
@@ -2968,7 +3394,9 @@ const Pantry = (() => {
     for (const p of items) {
       p.missing = p.qty;
       p.unknown = false;
-      p.stock = stock.get(p.key) || [];
+      p.stock = (stock.get(p.key) || []).filter(
+        (x) => !options.day || !x.expiry || x.expiry >= options.day,
+      );
       p.manual = [];
       // Within one expiry date, finish loose units before opening another pack.
       const ordered = p.stock
@@ -2976,6 +3404,8 @@ const Pantry = (() => {
         .sort(
           (a, b) =>
             left(a) - left(b) ||
+            Number(openStates.slice(1).includes(b.opened)) -
+              Number(openStates.slice(1).includes(a.opened)) ||
             Number(factor(a, p.unit, p.key) > 1) - Number(factor(b, p.unit, p.key) > 1),
         );
       for (const x of ordered) {
@@ -2996,7 +3426,9 @@ const Pantry = (() => {
           });
           continue;
         }
-        const amount = Math.min(p.missing, scale * x.qty);
+        const free = Math.max(0, scale * x.qty - (options.reserved?.get(x.id)?.amount || 0));
+        if (!free) continue;
+        const amount = Math.min(p.missing, free);
         p.missing -= amount;
         uses.push({
           id: x.id,
@@ -3005,7 +3437,7 @@ const Pantry = (() => {
           unit: scale === 1 && !x.packSize && sameCount(p.key, x.unit, p.unit) ? x.unit : p.unit,
           scale,
           amount,
-          max: x.qty * scale,
+          max: free,
         });
       }
     }
@@ -3188,7 +3620,15 @@ const Pantry = (() => {
       const loose = remaining % u.scale;
       if (loose) {
         // Unopened packages retain their conversion. The opened one becomes loose units.
-        const part = { ...x, qty: loose, unit: u.unit, grams: 0, toggle: false, low: 0 };
+        const part = {
+          ...x,
+          qty: loose,
+          unit: u.unit,
+          grams: 0,
+          toggle: false,
+          low: 0,
+          opened: '已開封',
+        };
         delete part.packSize;
         delete part.packUnit;
         if (x.qty) d.items.push({ ...part, id: id() });
@@ -3223,6 +3663,31 @@ const Pantry = (() => {
   return {
     cats,
     photo,
+    mealTypes,
+    calendar,
+    dayAdd,
+    weekStart,
+    setPlan,
+    removePlan,
+    rate,
+    rating,
+    resolvePlan,
+    scheduled,
+    reservedExcept,
+    weeklyBudget,
+    available,
+    completePlan,
+    openStates,
+    stockInfo,
+    groupStock,
+    groupAmounts,
+    stockGroup,
+    parseBatch,
+    setCommon,
+    setImage,
+    customImage,
+    prepareUndo,
+    restoreStock,
     id,
     date,
     left,

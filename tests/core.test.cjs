@@ -52,3 +52,95 @@ test('packing conserves total mass', () => {
   assert.throws(() => P.split(500, 0));
   assert.throws(() => P.split(-1, 50));
 });
+
+test('batch input preserves names, quantities, category and presence mode, with bounded integer input', () => {
+  const d = P.empty();
+  const rows = P.parseBatch('鮭魚 2 塊\n雞蛋，牛奶1瓶\n3M 保鮮膜', 1, '上層');
+  assert.deepEqual(
+    rows.map((x) => [x.name, x.qty, x.unit, x.toggle]),
+    [
+      ['鮭魚', 2, '塊', false],
+      ['雞蛋', 1, '份', true],
+      ['牛奶', 1, '瓶', false],
+      ['3M 保鮮膜', 1, '份', true],
+    ],
+  );
+  assert(rows.every((x) => x.cat === 1 && x.location === '上層'));
+  d.items = rows;
+  assert(P.valid(d));
+  for (const bad of ['雞蛋 -2 顆', '鮭魚 1.5 片', '鮭魚 9999999 片', Array(81).fill('雞蛋').join('\n')])
+    assert.throws(() => P.parseBatch(bad, 0));
+});
+test('batch group totals are read only and preserve storage class, expiry and mixed count units', () => {
+  const d = P.empty(),
+    a = P.item('鮭魚', 0, 2, '塊', 0, 1),
+    b = P.item('鮭魚', 0, 3, '片', 0, 4),
+    c = P.item('鮭魚', 1, 1, '塊', 0, 3);
+  d.items = [b, a, c];
+  const before = JSON.stringify(d);
+  const g = P.groupStock(d.items);
+  assert.equal(g.length, 2);
+  assert.deepEqual(
+    g[0].map((x) => x.id),
+    [a.id, b.id],
+  );
+  assert.equal(P.groupAmounts(g[0]), '2 塊、3 片');
+  assert.equal(JSON.stringify(d), before);
+});
+test('common ingredients and safe shared image metadata validate and survive backups', () => {
+  const d = P.demo(),
+    x = d.items[0];
+  P.setCommon(d, { ...x, location: '上層' }, true);
+  const image = 'data:image/jpeg;base64,/9j/2Q==';
+  P.setImage(d, x.name, image);
+  assert(P.valid(d));
+  assert.equal(P.customImage(JSON.parse(JSON.stringify(d)), x.name), image);
+  assert.equal(P.stockInfo(d).common[0].location, '上層');
+  assert.throws(() => P.setImage(d, x.name, 'data:image/svg+xml;base64,abc'));
+  P.setImage(d, x.name, '');
+  P.setCommon(d, x, false);
+  assert(P.valid(d));
+  assert(!P.customImage(d, x.name));
+  assert.equal(P.stockInfo(d).common.length, 0);
+});
+test('undo is serialized, restores all related changes and cannot undo an older save', () => {
+  const old = P.demo();
+  let next = structuredClone(old);
+  next.items.splice(0, 1);
+  P.setCommon(next, next.items[0], true);
+  P.mapFood(next, '家中的魚', '鮭魚');
+  P.prepareUndo(old, next, '刪除庫存');
+  assert(P.valid(next));
+  next = JSON.parse(JSON.stringify(next));
+  P.restoreStock(next);
+  assert.deepEqual(next, old);
+  P.prepareUndo(old, { ...old }, 'nothing');
+  next = structuredClone(old);
+  next.shopping.push({ id: P.id(), name: '魚', cat: 0, qty: 2, unit: '包' });
+  P.prepareUndo(old, next, '採買');
+  assert(next.undoStock);
+  const later = structuredClone(next);
+  later.kitchen = { repeat: 14 };
+  P.prepareUndo(next, later, '家庭偏好');
+  assert(!later.undoStock);
+  assert(P.valid(later));
+});
+test('opened stock is kept separate on replenishment and split remainder remains opened', () => {
+  const d = P.empty();
+  const x = {
+    ...P.item('雞蛋', 1, 1, '盒', 0, 5),
+    packSize: 10,
+    packUnit: '顆',
+    opened: '已開封',
+    location: '門邊',
+  };
+  d.items = [x];
+  P.buy(d, x, 1, x.expiry);
+  assert.equal(d.items.length, 2);
+  assert.equal(d.items[1].location, '門邊');
+  assert(!d.items[1].opened);
+  P.consume(d, [{ id: x.id, amount: 2, scale: 10, unit: '顆' }], {});
+  assert.equal(x.qty, 8);
+  assert.equal(x.opened, '已開封');
+  assert(P.valid(d));
+});

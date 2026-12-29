@@ -74,6 +74,8 @@ let doc,
   search = false,
   soon = false,
   byDate = false,
+  mergeStock = true,
+  locationFilter = '',
   failed = false,
   formHandler,
   actions = {},
@@ -230,9 +232,11 @@ async function change(action, p, msg) {
   accept(h);
   if (msg) toast(msg);
 }
-async function save(label, fn) {
+async function save(label, fn, undo = false) {
   const next = structuredClone(doc);
   fn(next);
+  if (undo) delete next.undoStock;
+  else P.prepareUndo(doc, next, label);
   const author = home?.members?.find((x) => x.uid === user?.id)?.nick || '本機';
   next.log = [
     `${new Date().toLocaleString('zh-TW', { hour12: false })} · ${author}　${label}`,
@@ -263,6 +267,8 @@ const total = (x) => {
   return n ? `約 ${n >= 1000 ? +(n / 1000).toFixed(3) + ' 公斤' : n + ' 克'}` : '';
 };
 function picture(x) {
+  const image = doc && P.customImage(doc, x.name);
+  if (image) return `<img class="food customFood" alt="" src="${E(image)}">`;
   let i = P.photo(x.name);
   return i < 0
     ? `<span class="food fallback">${I(['snow', 'fridge', 'box', 'drop', 'basket'][x.cat])}</span>`
@@ -273,25 +279,211 @@ function row(x) {
     warn = x.qty && n <= doc.days,
     when = n < 0 ? '已過期' : n === 0 ? '今天到期' : n === 1 ? '明天到期' : `${n} 天後到期`;
   let info =
-    [total(x), x.note, (byDate || soon) && x.expiry ? x.expiry : ''].filter(Boolean).join(' · ') ||
-    P.cats[x.cat];
-  return `<div class="row">${btn('edit:' + x.id, `${picture(x)}<span><strong>${E(x.name)}</strong><small>${E(info)}</small>${warn ? `<em class="${n < 0 ? 'red' : ''}">${when}</em>` : ''}${x.qty <= x.low ? `<em>${x.qty ? '快用完' : '已用完'}</em>` : ''}</span>`, 'item')}
+    [total(x), x.location, x.qty && x.opened, x.note, x.expiry ? x.expiry : '']
+      .filter(Boolean)
+      .join(' · ') || P.cats[x.cat];
+  return `<div class="row">${btn('edit:' + x.id, `${picture(x)}<span><strong>${E(x.name)}</strong><small>${E(info)}</small>${reservedLabel(x)}${warn ? `<em class="${n < 0 ? 'red' : ''}">${when}</em>` : ''}${x.qty <= x.low ? `<em>${x.qty ? '快用完' : '已用完'}</em>` : ''}</span>`, 'item')}
  ${x.toggle ? btn('toggle:' + x.id, x.qty ? '有' : '沒有', 'pill') : `<div class="count">${btn('minus:' + x.id, I('minus'), 'round', '減少' + x.name)}<b>${x.qty} ${E(x.unit)}</b>${btn('plus:' + x.id, I('plus'), 'round', '增加' + x.name)}</div>`}</div>`;
 }
 const due = (x) => x.qty > 0 && P.left(x) <= doc.days;
-function inventory() {
-  let items = doc.items.filter(
+function statusSelect(v = '') {
+  return (
+    '<label>開封狀態<select name="opened"><option value="">未記錄</option>' +
+    P.openStates
+      .map((t) => '<option ' + (v === t ? 'selected' : '') + '>' + E(t) + '</option>')
+      .join('') +
+    '</select></label>'
+  );
+}
+function locationField(v = '') {
+  const values = [...new Set(doc.items.map((x) => x.location).filter(Boolean))].sort();
+  return (
+    field(
+      '儲存位置（選填）',
+      'location',
+      v,
+      'maxlength="60" list="locations" placeholder="例如 冷凍庫上層"',
+    ) +
+    '<datalist id="locations">' +
+    values.map((t) => '<option value="' + E(t) + '">').join('') +
+    '</datalist>'
+  );
+}
+function stockFields(x) {
+  const common = P.stockInfo(doc).common.some((t) => P.stockGroup(t) === P.stockGroup(x)),
+    image = P.customImage(doc, x.name);
+  return (
+    '<div class="stockMeta">' +
+    locationField(x.location || '') +
+    statusSelect(x.opened || '') +
+    '</div>' +
+    '<label class="check"><input type="checkbox" name="common" ' +
+    (common ? 'checked' : '') +
+    '>加入常用食材</label>' +
+    '<details class="advanced"><summary>食材照片' +
+    (image ? ' · 已設定' : '') +
+    '</summary>' +
+    (image
+      ? '<img class="photoPreview" alt="自訂照片" src="' +
+        E(image) +
+        '"><label class="check"><input name="removePhoto" type="checkbox">移除同名食材的自訂照片</label>'
+      : '') +
+    '<label>從手機相簿選擇<input id="foodPhoto" type="file" accept="image/jpeg,image/png,image/webp"></label><small>自動縮小後全家共用，同名食材使用同一張照片。最多 30 張。</small></details>'
+  );
+}
+async function shrinkPhoto(file) {
+  if (!file || file.size > 15000000 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+    throw Error('請選擇 15 MB 以內的 JPG、PNG 或 WebP 圖片。');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    for (const n of [192, 160, 128, 96, 64]) {
+      const r = Math.min(1, n / Math.max(img.width, img.height));
+      canvas.width = Math.max(1, Math.round(img.width * r));
+      canvas.height = Math.max(1, Math.round(img.height * r));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      for (const q of [0.75, 0.55, 0.4]) {
+        const data = canvas.toDataURL('image/jpeg', q);
+        if (data.length <= 16000) return data;
+      }
+    }
+    throw Error('圖片太大，請改選其他照片。');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function batchEntry(initial = { text: '', cat: Math.max(cat, 0), location: '', expiry: '' }) {
+  modal(
+    '批次新增庫存',
+    `<p>一行一樣，品名後可加數量和單位。</p>
+    <label>貼上食材<textarea required name="text" rows="7" maxlength="7000" placeholder="鮭魚 2 塊&#10;雞蛋 1 盒&#10;青蔥&#10;牛奶 1 瓶">${E(initial.text)}</textarea></label>
+    <small>未填數量時，預設記成「有」。此處每行建立獨立批次。</small>
+    ${category(+initial.cat)}${locationField(initial.location)}${exp(initial.expiry)}
+    ${submit('預覽新增內容')}`,
+    (v) => {
+      const items = P.parseBatch(v.text, +v.cat, v.location);
+      items.forEach((x) => (x.expiry = v.expiry));
+      batchPreview(items, v);
+    },
+  );
+}
+function batchPreview(items, input) {
+  modal(
+    '確認新增 ' + items.length + ' 項',
+    `<p>每筆都可選擇自己的分類。效期與位置沿用上一步設定，之後可分批編輯。</p>
+    ${items
+      .map(
+        (
+          x,
+          i,
+        ) => `<div class="batchLine"><span><strong>${E(x.name)}</strong><small>${x.toggle ? '有' : x.qty + ' ' + E(x.unit)}${x.expiry ? ' · ' + E(x.expiry) : ''}</small></span>
+      <select aria-label="${E(x.name)} 分類" name="cat${i}">${P.cats.map((c, j) => `<option value="${j}" ${j === x.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></div>`,
+      )
+      .join('')}
+    ${submit('確認全部入庫')}${btn('batchBack', '返回修改', 'wide')}`,
+    (v) =>
+      save('批次新增 ' + items.length + ' 項庫存', (d) => {
+        items.forEach((x, i) => (x.cat = +v['cat' + i]));
+        d.items.unshift(...items);
+        reset();
+        tab = 0;
+      }),
+    { batchBack: () => batchEntry(input) },
+  );
+}
+function commonFoods() {
+  const list = P.stockInfo(doc).common,
+    links = {};
+  list.forEach((x, i) => {
+    links['useCommon' + i] = () => edit(null, false, x);
+    links['dropCommon' + i] = () =>
+      ask('移除常用食材', '移除「' + x.name + '」的常用捷徑？庫存不會刪除。', async () => {
+        await save('移除常用 ' + x.name, (d) => P.setCommon(d, x, false));
+        commonFoods();
+      });
+  });
+  modal(
+    '常用食材',
+    `<p>在新增或編輯庫存時勾選「加入常用食材」。下次直接選擇即可新增。</p>
+    ${list.map((x, i) => `<div class="batchLine">${btn('useCommon' + i, `${picture(x)}<span><strong>${E(x.name)}</strong><small>${P.cats[x.cat]}${x.location ? ' · ' + E(x.location) : ''}</small></span>`, 'item')}${btn('dropCommon' + i, '移除', 'link')}</div>`).join('') || '<div class="lightNote">目前沒有常用食材。</div>'}
+    ${primary('add', '＋ 新增食材')}`,
+    null,
+    links,
+  );
+}
+function photosList() {
+  const photos = P.stockInfo(doc).photos,
+    links = {};
+  photos.forEach(([key, image], i) => {
+    links['removeImg' + i] = () =>
+      ask('移除照片', '確定移除「' + key + '」的同名食材照片？', async () => {
+        await save('移除照片 ' + key, (d) => P.setImage(d, key, ''));
+        photosList();
+      });
+  });
+  modal(
+    '食材照片',
+    `<p>已使用 ${photos.length} / 30 張。從庫存編輯頁替食材設定新照片。</p>
+ ${photos.map(([key, image], i) => `<div class="batchLine"><div class="item"><img class="food customFood" alt="" src="${E(image)}"><span><strong>${E(doc.items.find((t) => P.normalize(t.name) === key)?.name || key)}</strong></span></div>${btn('removeImg' + i, '移除', 'danger')}</div>`).join('') || '<p>尚未設定自訂照片。</p>'}`,
+    null,
+    links,
+  );
+}
+function visibleStock() {
+  return doc.items.filter(
     (x) =>
       (cat < 0 || x.cat === cat) &&
       (!soon || due(x)) &&
-      (x.name + x.note + P.cats[x.cat]).toLowerCase().includes(query.toLowerCase().trim()),
+      (!locationFilter || x.location === locationFilter) &&
+      (x.name + ' ' + x.note + ' ' + (x.location || '') + ' ' + P.cats[x.cat])
+        .toLowerCase()
+        .includes(query.toLowerCase().trim()),
   );
+}
+function batchGroup(id) {
+  const x = doc.items.find((t) => t.id === id);
+  if (!x) return toast('該批次已不存在。');
+  const all = P.groupStock(doc.items).find((g) => P.stockGroup(g[0]) === P.stockGroup(x));
+  modal(
+    x.name,
+    `<div class="lightNote"><b>${all.length} 批 · ${E(P.groupAmounts(all))}</b><small>下方逐批調整。數量包含已過期庫存，過期批次不參與配菜。</small></div>
+    ${all.map(row).join('')}${primary('addSame', '＋ 新增同名批次')}`,
+    null,
+    { addSame: () => edit(null, false, { name: x.name, cat: x.cat, location: x.location || '' }) },
+  );
+}
+function groupRow(batches) {
+  if (batches.length === 1) return row(batches[0]);
+  const x = batches[0],
+    active = batches.filter((t) => t.qty),
+    expired = active.filter((t) => P.left(t) < 0).length;
+  const locations = [...new Set(batches.map((t) => t.location).filter(Boolean))];
+  const next = active.filter((t) => P.left(t) >= 0 && t.expiry).sort((a, b) => P.left(a) - P.left(b))[0];
+  return `<div class="row groupRow">${btn('group:' + x.id, `${picture(x)}<span><strong>${E(x.name)}</strong><small>${batches.length} 批${locations.length ? ' · ' + E(locations.join('、')) : ''}${next ? ' · ' + E(next.expiry) : ''}</small>${expired ? '<em class="red">' + expired + ' 批已過期</em>' : ''}${batches.some((t) => scheduleView().reserved.has(t.id) || scheduleView().unknown.has(t.id)) ? '<em class="reservation">部分庫存已預留</em>' : ''}</span><span class="groupAmount"><b>${E(P.groupAmounts(batches))}</b>${I('down')}</span>`, 'item')}</div>`;
+}
+function stockHistory() {
+  modal(
+    '庫存異動紀錄',
+    `${doc.undoStock ? `<div class="lightNote"><b>可復原最近一次操作</b><p>${E(doc.undoStock.label)}</p>${primary('undoStock', '復原這次操作')}</div>` : '<small>目前沒有可復原的操作。每次新的儲存會更新可復原項目。</small>'}
+    <h3>最近 30 筆異動</h3>${doc.log.map((l) => '<div class="historyLine">' + E(l) + '</div>').join('') || '<p>還沒有紀錄。</p>'}`,
+    null,
+  );
+}
+
+function inventory() {
+  let items = visibleStock();
   let html = (byDate || soon ? ['依到期日排序'] : P.cats)
     .map((c, i) => {
       let group =
         byDate || soon ? items.sort((a, b) => P.left(a) - P.left(b)) : items.filter((x) => x.cat === i);
       return group.length
-        ? `<section><h3>${I(byDate || soon ? 'clock' : ['snow', 'fridge', 'box', 'drop', 'basket'][i])}${c}<span>· ${group.length}</span></h3>${group.map(row).join('')}</section>`
+        ? `<section><h3>${I(byDate || soon ? 'clock' : ['snow', 'fridge', 'box', 'drop', 'basket'][i])}${c}<span>· ${group.length}</span></h3>${mergeStock ? P.groupStock(group).map(groupRow).join('') : group.map(row).join('')}</section>`
         : '';
     })
     .join('');
@@ -304,13 +496,20 @@ function stock() {
   return `<div class="top"><h1>${soon ? '效期提醒' : '我家食材庫'}</h1>${btn(soon ? 'reset' : 'sort', soon ? '看全部' : I('sort') + (byDate ? '依分類' : '依效期'), 'link')}</div>
  ${search ? `<div class="search">${I('search')}<input id="query" placeholder="搜尋食材、備註或分類" value="${E(query)}">${btn('reset', I('close'), '', '清除搜尋')}</div>` : ''}
  <div class="chips">${['全部', ...P.cats].map((c, i) => btn('cat:' + (i - 1), c, cat === i - 1 ? 'on' : '')).join('')}</div>
+ <div class="stockActions">${btn('batch', I('plus') + '批次新增', 'shelfLink')}${btn('common', '常用食材', 'shelfLink')}${btn('history', '異動紀錄', 'shelfLink')}</div>
+ <div class="stockFilters"><label class="check"><input id="mergeStock" type="checkbox" ${mergeStock ? 'checked' : ''}>合併同名</label><select id="locationFilter" aria-label="儲存位置"><option value="">全部位置</option>${[
+   ...new Set(doc.items.map((x) => x.location).filter(Boolean)),
+ ]
+   .sort()
+   .map((t) => `<option ${locationFilter === t ? 'selected' : ''} value="${E(t)}">${E(t)}</option>`)
+   .join('')}</select></div>
  <div id="rows">${inventory()}</div>`;
 }
 function shop() {
   const { low, extra } = P.lists(doc);
   const card = (x, custom) =>
     `<div class="card top">${btn((custom ? 'extra:' : 'edit:') + x.id, `<strong>${E(x.name)}</strong><small>${P.cats[x.cat]} · ${x.toggle ? '已用完' : (custom ? '買 ' : '剩 ') + x.qty + ' ' + E(x.unit)}</small>`, 'left')}${btn('buy:' + x.id, '買好了', 'solid')}</div>`;
-  return `<h1>採買清單</h1><h3>家裡沒有或快沒了</h3>${low.map((x) => card(x, false)).join('') || '<p>庫存充足，暫時不用補貨。</p>'}
+  return `<h1>採買清單</h1>${btn('weekShopping', I('clock') + ' 整週菜單採買', 'dashed')}<h3>家裡沒有或快沒了</h3>${low.map((x) => card(x, false)).join('') || '<p>庫存充足，暫時不用補貨。</p>'}
  <h3>另外要買</h3>${extra.map((x) => card(x, true)).join('')}${btn('extra', '＋ 加一樣要買的', 'dashed')}
  ${primary('copy', I('copy') + '複製清單給家人')}<p>會附上「家裡已經有，不用買」，避免重複採買。</p>`;
 }
@@ -327,9 +526,383 @@ function defaults() {
     soups: 1,
   };
 }
+let calDay = P.date(),
+  calCache = null;
+function scheduleView() {
+  if (!calCache || calCache.doc !== doc || calCache.day !== P.date())
+    calCache = { doc, day: P.date(), schedule: P.scheduled(doc) };
+  return calCache.schedule;
+}
+function freeDoc(id = null, day = P.date()) {
+  return P.available(doc, id, day, scheduleView());
+}
+function mealBudget(rows, id = null, day = P.date()) {
+  return P.budget(doc, rows, { day, reserved: P.reservedExcept(scheduleView(), id) });
+}
+function reservedLabel(x) {
+  const s = scheduleView(),
+    r = s.reserved.get(x.id);
+  return (
+    (r ? '<em class="reservation">菜單預留 ' + r.amount + ' ' + E(r.unit) + '</em>' : '') +
+    (s.unknown.has(x.id) ? '<em class="reservation">菜單用量待確認</em>' : '')
+  );
+}
+function openCalendar(day = P.date()) {
+  calDay = day;
+  const start = P.weekStart(day),
+    end = P.dayAdd(start, 6),
+    entries = P.calendar(doc).entries,
+    week = P.weeklyBudget(doc, start, scheduleView()),
+    links = {};
+  const daily = entries.filter((e) => e.day === day);
+  const records = P.kitchen(doc).history.filter((r) => r.day === day);
+  const slots = P.mealTypes
+    .map((meal, i) => {
+      const entry = daily.find((e) => e.meal === meal);
+      const report = entry && scheduleView().plans.find((p) => p.entry.id === entry.id);
+      links['slot' + i] = () => (entry ? planDetails(entry.id) : planEditor(day, meal));
+      const label = entry
+        ? entry.done
+          ? '已煮過'
+          : entry.day < P.date()
+            ? '待補記'
+            : report?.unresolved.length
+              ? '食譜待核對'
+              : report?.toBuy.length
+                ? '缺 ' + report.toBuy.length + ' 種'
+                : report?.pending.length
+                  ? '份量待確認'
+                  : '已預留'
+        : '尚未安排';
+      return btn(
+        'slot' + i,
+        `<span class="slotMeal">${meal}<small>${label}</small></span><span class="slotNames">${entry ? E(entry.names.join('、')) : '＋ 安排菜單'}</span>${I('arrow')}`,
+        'calendarSlot',
+      );
+    })
+    .join('');
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const key = P.dayAdd(start, i),
+      n = entries.filter((e) => e.day === key).length;
+    links['day' + i] = () => openCalendar(key);
+    return btn(
+      'day' + i,
+      `<small>${['一', '二', '三', '四', '五', '六', '日'][i]}</small><b>${+key.slice(8)}</b><span>${n ? n + ' 餐' : '·'}</span>`,
+      key === day ? 'selectedDay' : '',
+    );
+  }).join('');
+  modal(
+    '每週菜單',
+    `<div class="weekBar">${btn('prevWeek', '‹', 'round', '上一週')}<b>${start.slice(0, 4)} / ${start.slice(5).replace('-', '/')} – ${end.slice(5).replace('-', '/')}</b>${btn('nextWeek', '›', 'round', '下一週')}</div>
+ <div class="calendarDays">${days}</div><div class="calendarSummary">${btn('today', '回到今天', 'link')}${btn('weeklyShop', '整週採買 · ' + week.toBuy.length + ' 種缺料', 'pill')}</div>
+ <h3 class="selectedDate">${E(day)} ${day === P.date() ? '・今天' : ''}</h3>${slots}
+ <div class="top"><h3>當日料理紀錄</h3>${day <= P.date() ? btn('logCooking', '＋ 補記料理', 'link') : ''}</div>${
+   records
+     .map((r, i) => {
+       links['record' + i] = () => ratingPanel(r.names, () => openCalendar(day));
+       return `<div class="savedCard"><small>${E(r.meal || '未分類')} ${r.author ? ' · ' + E(r.author) : ''} ${r.adult ? ' · ' + r.adult + ' 大 ' + r.kids + ' 小' : ''}</small><b>${E(r.names.join('、'))}</b>${btn('record' + i, '料理評分', 'link')}</div>`;
+     })
+     .join('') || '<p class="mutedLine">當日尚未記錄料理。</p>'
+ }
+ <small>尚未煮的今日及未來菜單依日期預留食材。過去未完成的餐點不再占用庫存。</small>`,
+    null,
+    {
+      ...links,
+      prevWeek: () => openCalendar(P.dayAdd(day, -7)),
+      nextWeek: () => openCalendar(P.dayAdd(day, 7)),
+      today: () => openCalendar(P.date()),
+      weeklyShop: () => weekShopping(start),
+      logCooking: () => manualRecord(day),
+    },
+  );
+}
+function manualRecord(day) {
+  const f = P.kitchen(doc).defaults || filters;
+  modal(
+    '補記當日料理',
+    `<small>${E(day)} · 只記錄料理，食材數量不會扣除。</small>${mealSelect('晚餐')}<div class="grid">${num('大人', 'adult', +f.adult || 2, 1, 12)}${num('小孩', 'kids', +f.kids || 0, 0, 12)}</div>
+ <label>菜色或湯品<textarea required name="names" rows="4" maxlength="600" placeholder="例如：香煎鮭魚、炒青菜、味噌湯"></textarea></label>${submit('儲存料理紀錄')}${btn('backCal', '返回週菜單', 'wide')}`,
+    async (v) => {
+      const names = [
+        ...new Set(
+          v.names
+            .split(/[、,，；;\n]+/)
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ),
+      ];
+      if (!names.length || names.length > 9 || names.some((t) => t.length > 90))
+        throw Error('請輸入 1～9 道料理，每道最多 90 字。');
+      const author = home?.members?.find((x) => x.uid === user?.id)?.nick || '本機';
+      await save(day + ' ' + v.meal + ' 已補記料理', (d) =>
+        P.recordCooking(
+          d,
+          names.map((name) => ({ name })),
+          { day, meal: v.meal, adult: +v.adult, kids: +v.kids, author },
+        ),
+      );
+      openCalendar(day);
+    },
+    { backCal: () => openCalendar(day) },
+  );
+}
+function mealSelect(meal) {
+  return (
+    '<label>餐別<select name="meal">' +
+    P.mealTypes
+      .map((t) => '<option ' + (t === meal ? 'selected' : '') + '>' + E(t) + '</option>')
+      .join('') +
+    '</select></label>'
+  );
+}
+function planEditor(day, meal, existing = null) {
+  const pref = P.kitchen(doc).defaults || filters;
+  const selected = new Set(existing?.names || []);
+  const pool = P.recipes(doc, 2, 120, '', 'restore').filter((r) => !r.excluded || selected.has(r.name));
+  const map = new Map(pool.map((r) => [r.name, r]));
+  const links = {};
+  function list() {
+    const term = $('#planSearch').value.trim().toLowerCase();
+    const available = pool.filter(
+      (r) =>
+        !selected.has(r.name) &&
+        (!term || [r.name, ...r.parts.map((p) => p.name)].join(' ').toLowerCase().includes(term)),
+    );
+    const favorites = P.kitchen(doc).stars;
+    available.sort(
+      (a, b) =>
+        Number(favorites.includes(b.name)) - Number(favorites.includes(a.name)) || b.score - a.score,
+    );
+    $('#planSelected').innerHTML =
+      [...selected].map((n, i) => btn('removePick' + i, E(n) + ' ×', 'mixTag')).join('') ||
+      '<small>尚未選料理。</small>';
+    [...selected].forEach(
+      (n, i) =>
+        (actions['removePick' + i] = () => {
+          selected.delete(n);
+          list();
+        }),
+    );
+    $('#planResults').innerHTML =
+      available
+        .slice(0, 32)
+        .map(
+          (r, i) =>
+            `<div class="planPick"><span><b>${E(r.name)}</b><small>${r.soup ? '湯品' : r.category} · ${r.min} 分鐘</small></span>${btn('pickRecipe' + i, '＋ 選取', 'pill')}</div>`,
+        )
+        .join('') || '<p>找不到其他料理。</p>';
+    available.slice(0, 32).forEach(
+      (r, i) =>
+        (actions['pickRecipe' + i] = () => {
+          const chosen = [...selected].map((n) => map.get(n)).filter(Boolean);
+          if (
+            r.soup ? chosen.filter((x) => x.soup).length >= 3 : chosen.filter((x) => !x.soup).length >= 6
+          )
+            return toast('每餐最多 6 菜 3 湯。');
+          selected.add(r.name);
+          list();
+        }),
+    );
+    $('#planHits').textContent =
+      available.length > 32 ? '顯示前 32 道，請搜尋縮小範圍。' : available.length + ' 道可選';
+  }
+  if (!existing && day < P.date()) return toast('過去日期不可新增菜單，可查看當日料理紀錄。');
+  const initial = existing || { day, meal, adult: +pref.adult || 2, kids: +pref.kids || 0 };
+  modal(
+    existing ? '編輯每週菜單' : '安排' + meal,
+    `<div class="grid">${field('日期', 'day', initial.day < P.date() ? P.date() : initial.day, 'type="date" required min="' + P.date() + '" max="' + P.date(180) + '"')}${mealSelect(meal)}</div>
+ <div class="grid">${num('大人', 'adult', initial.adult, 1, 12)}${num('小孩', 'kids', initial.kids, 0, 12)}</div>
+ <details class="advanced"><summary>自動配菜</summary><div class="grid">${num('菜', 'mains', meal === '早餐' || meal === '宵夜' ? 1 : +pref.mains || 2, 0, 6)}${num('湯', 'soups', meal === '早餐' || meal === '宵夜' ? 0 : +pref.soups || 0, 0, 3)}</div>
+ <label>配菜方式<select name="source"><option value="shop">可補買食材</option><option value="stock">只用未預留庫存</option></select></label>${btn('autoPlan', '自動選料理', 'dashed')}</details>
+ <h3>已選料理</h3><div id="planSelected" class="mixChips"></div>
+ <div class="search"><input id="planSearch" type="search" placeholder="搜尋菜名或食材"></div><small id="planHits"></small><div id="planResults" class="planResults"></div>
+ ${submit('儲存這餐')}${btn('backCal', '返回週菜單', 'wide')}`,
+    async (v) => {
+      if (!selected.size) throw Error('請至少選一道料理。');
+      const other = P.calendar(doc).entries.find(
+        (e) => e.day === v.day && e.meal === v.meal && e.id !== existing?.id,
+      );
+      if (other) throw Error('目標餐別已有菜單，請先選擇其他時間或編輯原菜單。');
+      const next = { day: v.day, meal: v.meal, adult: +v.adult, kids: +v.kids, names: [...selected] };
+      await save(v.day + ' ' + v.meal + ' 已安排菜單', (d) => {
+        if (existing && (existing.day !== v.day || existing.meal !== v.meal))
+          P.removePlan(d, existing.id);
+        else if (existing) next.id = existing.id;
+        P.setPlan(d, next);
+      });
+      openCalendar(v.day);
+    },
+    {
+      backCal: () => openCalendar(day),
+      autoPlan: () => {
+        const form = sheet.querySelector('form');
+        if (!form.reportValidity()) return;
+        const v = Object.fromEntries(new FormData(form));
+        const f = {
+          ...v,
+          time: 120,
+          wish: '',
+          strict: false,
+          shuffle: true,
+          includeMix: v.source === 'stock',
+        };
+        const view = freeDoc(existing?.id, v.day);
+        view.planFor = { id: existing?.id, day: v.day };
+        const sets = P.menus(view, f);
+        if (!sets.length) return toast('目前無法湊齊，請減少道數或選「可補買食材」。');
+        selected.clear();
+        sets[0].forEach((r) => selected.add(r.name));
+        list();
+        $('#planSelected').scrollIntoView({ block: 'nearest' });
+      },
+    },
+  );
+  $('#planSearch').oninput = list;
+  list();
+}
+function arrangeMeal(f, rows) {
+  modal(
+    '排入每週菜單',
+    `<div class="lightNote">${E(rows.map((r) => r.name).join('、'))}<small>${+f.adult} 大 ${+f.kids} 小</small></div>${field('日期', 'day', P.date(), 'type="date" required min="' + P.date() + '" max="' + P.date(180) + '"')}${mealSelect(f.meal)}${submit('儲存菜單')}`,
+    async (v) => {
+      if (P.calendar(doc).entries.some((e) => e.day === v.day && e.meal === v.meal))
+        throw Error('該餐已有安排，請選其他日期或餐別。');
+      await save(v.day + ' ' + v.meal + ' 已安排菜單', (d) =>
+        P.setPlan(d, { ...v, adult: +f.adult, kids: +f.kids, names: rows.map((r) => r.name) }),
+      );
+      openCalendar(v.day);
+    },
+  );
+}
+function planDetails(id) {
+  const e = P.calendar(doc).entries.find((t) => t.id === id);
+  if (!e) return openCalendar(calDay);
+  const rows = P.resolvePlan(doc, e),
+    report = scheduleView().plans.find((x) => x.entry.id === id),
+    unknown = e.names.filter((n) => !rows.some((r) => r.name === n));
+  const blocked = rows.some((r) => r.excluded);
+  const status = e.done
+    ? '已於 ' + e.cookedDay + ' 記錄烹調'
+    : e.day < P.date()
+      ? '已過安排日期，可補記或改期。'
+      : '尚未煮 · ' +
+        (report?.toBuy.length
+          ? '缺 ' + report.toBuy.length + ' 種食材'
+          : report?.pending.length
+            ? '用量待確認'
+            : '已預留可核算食材');
+  modal(
+    e.day + ' · ' + e.meal,
+    `<div class="lightNote"><b>${E(status)}</b><small>${e.adult} 大 ${e.kids} 小</small></div>
+ ${rows.map((r) => `<div class="savedCard"><details><summary><b>${E(r.name)}</b><small>${r.min} 分鐘 · ${P.rating(doc, r.name).count ? '★ ' + P.rating(doc, r.name).average.toFixed(1) : '尚無評分'}</small></summary><p>${r.parts.map((p) => E(p.name) + ' ' + p.qty + ' ' + E(p.unit)).join('、')}</p><ol>${r.steps.map((t) => '<li>' + E(t) + '</li>').join('')}</ol>${recipeRef(r)}</details></div>`).join('')}
+ ${blocked ? '<p class="danger">此餐含目前家庭偏好排除的料理，請先核對。</p>' : ''}
+    ${unknown.length ? '<p class="danger">找不到食譜：' + E(unknown.join('、')) + '，請編輯菜單。</p>' : ''}
+ ${report ? `<h3>此餐預留與缺料</h3>${report.items.map((p) => `<div class="line">${E(p.name)} ${p.qty} ${E(p.unit)}<small>${p.qty - p.missing} 已預留${p.missing ? ' · ' + (p.unknown ? '待確認 ' : '缺 ') + p.missing : ''}</small></div>`).join('')}` : ''}
+ ${!e.done && !unknown.length ? primary('cookPlan', '今天煮這餐／核對庫存') : ''}
+ ${!e.done ? btn('editPlan', '編輯／改期', 'dashed') : ''}${btn('ratePlan', '料理評分', 'dashed')}${btn('deletePlan', e.done ? '移除行事曆項目' : '取消這餐', 'danger wide')}${btn('backCal', '返回週菜單', 'wide')}`,
+    null,
+    {
+      cookPlan: () => {
+        const soups = rows.filter((r) => r.soup).length;
+        showMenu(
+          {
+            meal: e.meal,
+            adult: e.adult,
+            kids: e.kids,
+            mains: rows.length - soups,
+            soups,
+            time: 120,
+            source: 'shop',
+            planId: e.id,
+            planDay: e.day,
+          },
+          [rows],
+          0,
+          true,
+          () => planDetails(id),
+          { locked: e.names, seen: [] },
+        );
+      },
+      editPlan: () => planEditor(e.day, e.meal, e),
+      ratePlan: () => ratingPanel(e.names, () => planDetails(id)),
+      deletePlan: () =>
+        ask(
+          '移除菜單',
+          e.done ? '只移除行事曆上的這餐，烹調紀錄與已扣庫存保留。' : '取消安排並釋放此餐的預留食材？',
+          async () => {
+            await save(e.day + ' ' + e.meal + ' 已移除菜單', (d) => P.removePlan(d, id));
+            openCalendar(e.day);
+          },
+        ),
+      backCal: () => openCalendar(e.day),
+    },
+  );
+}
+function weekShopping(start) {
+  const week = P.weeklyBudget(doc, start, scheduleView()),
+    end = P.dayAdd(start, 6);
+  const fmt = (p) => E(p.name) + ' ' + p.qty + ' ' + E(p.unit),
+    gap = (p) => E(p.name) + ' ' + p.missing + ' ' + E(p.unit);
+  const unknown = week.plans.flatMap((p) => p.unresolved);
+  const shopping = week.toBuy.map((p) => {
+    const matching = doc.shopping.filter((x) => P.food(doc, x.name) === p.key && x.cat !== 4);
+    const unknown = matching.some((x) => !P.factor(x, p.unit, p.key));
+    const queued = matching.reduce((sum, x) => sum + x.qty * (P.factor(x, p.unit, p.key) || 0), 0);
+    return { ...p, queued, unknownOrder: unknown };
+  });
+  modal(
+    '整週採買',
+    `<div class="lightNote"><b>${start} ～ ${end}</b><small>${week.plans.length} 餐未煮 · 依食用日期與效期分配，不重複計入同一批庫存</small></div>
+ ${unknown.length ? '<p class="danger">以下食譜需重新選擇：' + E(unknown.join('、')) + '</p>' : ''}
+ <h3>確定缺少</h3>${shopping.map((p) => `<div class="line"><span><b>${gap(p)}</b><small>${p.unknownOrder ? '採買清單已有不同包裝，請核對' : p.queued ? '清單已列 ' + p.queued + ' ' + E(p.unit) : '尚未加入採買'}</small></span></div>`).join('') || '<p>沒有確定缺少的食材。</p>'}
+ ${shopping.length ? primary('buyWeek', '加入整週採買清單') : ''}
+ <h3>用量待確認</h3>${week.pending.map((p) => `<div class="line">${E(p.name)}<small>待確認 ${p.pending} ${E(p.unit)}</small></div>`).join('') || '<small>沒有未換算的食材。</small>'}
+ <h3>整週食材總用量</h3>${week.items.map((p) => `<div class="line">${fmt(p)}<small>已預留 ${p.reserved} ${E(p.unit)}</small></div>`).join('') || '<p>本週沒有未完成的菜單。</p>'}
+ <small>已安排更早日期的菜單會優先預留。採買清單的品項尚未入庫前，不會被視為庫存。取消菜單後請核對已加入的採買項目。</small>
+ ${btn('copyWeek', '複製缺料給家人', 'dashed')}${btn('backWeek', '返回週菜單', 'wide')}`,
+    null,
+    {
+      buyWeek: async () => {
+        await save('已整合 ' + start + ' 整週缺料', (d) => P.addMissing(d, week.toBuy));
+        weekShopping(start);
+      },
+      copyWeek: () =>
+        copyText(
+          start +
+            '～' +
+            end +
+            ' 採買需求\n' +
+            week.toBuy.map((p) => p.name + ' ' + p.missing + ' ' + p.unit).join('\n') +
+            '\n待確認：' +
+            week.pending.map((p) => p.name + ' ' + p.pending + ' ' + p.unit).join('、'),
+        ),
+      backWeek: () => openCalendar(calDay),
+    },
+  );
+}
+function ratingPanel(names, back) {
+  const by = user?.id || 'local',
+    rating = P.calendar(doc).ratings;
+  modal(
+    '料理喜好評分',
+    `<p>每位家人可以各自評分，平均星等會影響配菜排序。</p>${names
+      .map((n, i) => {
+        const r = P.rating(doc, n),
+          mine = rating.find((x) => x.name === n && x.by === by)?.score || 0;
+        return `<div class="savedCard"><b>${E(n)}</b><small>${r.count ? '全家平均 ' + r.average.toFixed(1) + ' / 5 · ' + r.count + ' 人' : '尚無評分'}</small><label>我的評分<select name="r${i}">${[0, 1, 2, 3, 4, 5].map((x) => `<option value="${x}" ${mine === x ? 'selected' : ''}>${x ? '★'.repeat(x) + ' ' + x + ' 星' : '未評分'}</option>`).join('')}</select></label></div>`;
+      })
+      .join('')}${submit('儲存我的評分')}${btn('ratingBack', '返回', 'wide')}`,
+    async (v) => {
+      await save('已更新料理評分', (d) => names.forEach((n, i) => P.rate(d, n, by, +v['r' + i])));
+      back();
+    },
+    { ratingBack: back },
+  );
+}
+
 function kitchenButtons() {
   const k = P.kitchen(doc);
-  return `<div class="kTools">
+  return `<div class="calendarEntry">${btn('calendar', I('clock') + '<b>每週菜單與採買規劃</b>' + I('arrow'), 'shelfLink')}</div><div class="kTools">
     ${btn('savedMeals', '♡ 我的收藏 · ' + (k.saved.length + k.stars.length))}
     ${btn('preferences', '家庭偏好 ' + I('arrow'))}
     </div>`;
@@ -429,14 +1002,14 @@ function savedMeals() {
   if (!$('#recipe').reportValidity()) return;
   remember();
   const k = P.kitchen(doc);
-  const book = P.recipes(doc, +filters.adult + +filters.kids / 2, 120, '', 'restore');
+  const book = P.recipes(freeDoc(), +filters.adult + +filters.kids / 2, 120, '', 'restore');
   const links = {};
   let seq = 0;
   function card(names, meal, kind, day) {
     const i = seq++,
       rows = names.map((n) => book.find((r) => r.name === n));
     if (rows.some((r) => !r)) return '';
-    const plan = P.budget(doc, rows),
+    const plan = mealBudget(rows),
       blocked = rows.some((r) => r.excluded);
     const note = blocked
       ? '含已排除品項'
@@ -471,7 +1044,7 @@ function savedMeals() {
   const favorites = k.stars.map((n) => card([n], filters.meal, 'recipe')).join('');
   const history = k.history
     .slice(0, 12)
-    .map((s) => card(s.names, filters.meal, 'cooked', s.day))
+    .map((s) => card(s.names, s.meal || filters.meal, 'cooked', s.day))
     .join('');
   modal(
     '我的收藏',
@@ -515,10 +1088,10 @@ function recipes() {
     <div>${btn('less:' + name, I('minus'), '', '減少' + label)}
     <input id="c-${name}" aria-label="${label}" name="${name}" type="number" inputmode="numeric" required min="${min}" max="${max}" value="${E(f[name])}">
     ${btn('more:' + name, I('plus'), '', '增加' + label)}</div></div>`;
-  return `<form id="recipe"><div class="top mealhead"><h1>這餐煮什麼</h1>${choices('meal', [
-    ['午餐', '午餐'],
-    ['晚餐', '晚餐'],
-  ])}</div>
+  return `<form id="recipe"><div class="top mealhead"><h1>這餐煮什麼</h1>${choices(
+    'meal',
+    P.mealTypes.map((t) => [t, t]),
+  )}</div>
   <div class="recipeLinks">${btn('stockKitchen', I('fridge') + '<b>用庫存組菜</b>' + I('arrow'), 'shelfLink kitchenLink')}
   ${btn('catalogue', I('book') + '<b>食譜庫</b><span>300 道</span>' + I('arrow'), 'shelfLink')}</div>
   ${kitchenButtons()}<div class="modepick">${choices('source', [
@@ -691,14 +1264,15 @@ function measureEvents(x, extra) {
   applyMapping(form, x, refresh);
   return () => target;
 }
-function edit(id, extra = false) {
+function edit(id, extra = false, preset = null) {
   const key = extra ? 'shopping' : 'items',
-    x = doc[key].find((t) => t.id === id) || P.item('', Math.max(cat, 0), 1, '', 0);
+    x = doc[key].find((t) => t.id === id) || { ...P.item('', Math.max(cat, 0), 1, '', 0), ...preset };
   const record = !id || x.toggle ? 'simple' : 'count';
   let target;
   modal(
     `${id ? '編輯' : '新增'}${extra ? '採買' : '庫存'}`,
     `${nameInput(x.name)}${extra ? '' : recipeMapping(x)}${category(x.cat)}
+ ${!extra && (scheduleView().reserved.has(x.id) || scheduleView().unknown.has(x.id)) ? '<div class="lightNote">這批已安排在菜單內，修改後會重新計算預留與缺料。</div>' : ''}
  ${
    extra
      ? measureFields(x, true)
@@ -722,11 +1296,14 @@ function edit(id, extra = false) {
  )}</div>
  <div id="countFields">${measureFields(x, false)}</div>
  ${exp(x.expiry)}
+ ${stockFields(x)}
  <details class="advanced" ${x.note || x.low ? 'open' : ''}><summary>備註與補貨提醒</summary><div id="lowField">${num('剩多少要補貨', 'low', x.low)}</div>
  ${field('備註', 'note', x.note, 'maxlength="160" placeholder="例如：下層左邊"')}</details>`
  }
  ${submit('儲存')}${id ? btn('delete', '刪除品項', 'danger wide') : ''}`,
-    (v) => {
+    async (v) => {
+      const file = !extra && $('#foodPhoto')?.files[0];
+      const image = file ? await shrinkPhoto(file) : null;
       const simple = v.record === 'simple',
         name = v.name.trim();
       if (!name) throw Error('請填寫品名。');
@@ -743,6 +1320,8 @@ function edit(id, extra = false) {
           low: simple ? 0 : +v.low,
           expiry: v.expiry,
           note: v.note.trim(),
+          location: v.location.trim(),
+          opened: v.opened,
           grams: 0,
         });
         if (simple && x.toggle && name === x.name) z.grams = x.grams;
@@ -765,6 +1344,11 @@ function edit(id, extra = false) {
           (v.foodKey !== 'auto' || P.kitchen(d).aliases.some((a) => a[0] === P.normalize(z.name)))
         )
           P.mapFood(d, z.name, v.foodKey);
+        if (!extra) {
+          const had = P.stockInfo(d).common.some((t) => P.stockGroup(t) === P.stockGroup(z));
+          if (v.common || had) P.setCommon(d, z, !!v.common);
+          if (image || v.removePhoto) P.setImage(d, z.name, image || '');
+        }
         if (id) d[key][d[key].findIndex((t) => t.id === id)] = z;
         else d[key].unshift(z);
         if (!extra && !id) {
@@ -799,7 +1383,16 @@ function purchased(id) {
     (v) =>
       save(x.name + ' 已入庫', (d) => {
         const unit = x.toggle ? x.unit : v.unit.trim() || '份';
-        const source = unit === x.unit ? x : { id: same ? P.id() : x.id, cat: x.cat, name: x.name, unit };
+        const source =
+          unit === x.unit
+            ? x
+            : {
+                id: same ? P.id() : x.id,
+                cat: x.cat,
+                name: x.name,
+                unit,
+                location: same?.location || '',
+              };
         P.buy(d, source, x.toggle ? 1 : +v.qty, v.expiry);
       }),
   );
@@ -874,7 +1467,7 @@ function stockKitchen(state) {
   const { focus, chosen } = state;
   const people = +filters.adult + +filters.kids / 2;
   const batches = new Map();
-  for (const x of P.fresh(doc)) {
+  for (const x of P.fresh(freeDoc())) {
     const k = P.food(doc, x.name);
     if (!k) continue;
     if (!batches.has(k)) batches.set(k, []);
@@ -888,7 +1481,7 @@ function stockKitchen(state) {
     soups: rows().filter((r) => r.soup).length,
   });
   function preview() {
-    if (!chosen.size || P.budget(doc, rows()).toBuy.length) return;
+    if (!chosen.size || mealBudget(rows()).toBuy.length) return;
     showMenu(
       { ...filters, ...counts(), source: 'stock', time: 120, strict: state.ready, mix: true },
       [rows()],
@@ -941,7 +1534,7 @@ function stockKitchen(state) {
   };
   function update() {
     const { mains, soups } = counts(),
-      plan = P.budget(doc, rows());
+      plan = mealBudget(rows());
     const review = $('[data-a="mixReview"]');
     review.disabled = !chosen.size;
     review.textContent = chosen.size
@@ -990,7 +1583,7 @@ function stockKitchen(state) {
     keys.forEach((k, i) =>
       $('[data-a="mixKey' + i + '"]').setAttribute('aria-pressed', String(focus.has(k))),
     );
-    list = P.combinations(doc, people, [...focus], state.all).filter(
+    list = P.combinations(freeDoc(), people, [...focus], state.all).filter(
       (r) => !state.ready || !r.parts.some((p) => p.unknown),
     );
     const n = list.filter((r) => r.soup).length;
@@ -1021,7 +1614,7 @@ function catalogue(prev = null) {
   if (!$('#recipe').reportValidity()) return;
   remember();
   const servings = Math.max(1, +filters.adult || 1) + (+filters.kids || 0) / 2;
-  const library = P.recipes(doc, servings, 120, '').map((r) => ({
+  const library = P.recipes(freeDoc(), servings, 120, '').map((r) => ({
     ...r,
     short: r.parts.filter((p) => p.have < p.qty && !p.unknown).length,
     pending: r.parts.some((p) => p.unknown),
@@ -1166,7 +1759,7 @@ function catalogue(prev = null) {
 }
 
 function suggest(v) {
-  const sets = P.menus(doc, { ...v, shuffle: true, includeMix: v.source === 'stock' });
+  const sets = P.menus(freeDoc(), { ...v, shuffle: true, includeMix: v.source === 'stock' });
   if (!sets.length)
     return modal(
       '目前條件湊不齊這一餐',
@@ -1193,16 +1786,22 @@ function suggest(v) {
 }
 function showMenu(f, sets, index, fromBook = false, backMix = null, state = { locked: [], seen: [] }) {
   const rows = sets[index],
-    plan = P.budget(doc, rows),
+    plan = mealBudget(rows, f.planId),
     { toBuy: missing, pending, items, uses, manual } = plan;
   const canUse = uses.length || manual.length;
+  const author = home?.members?.find((x) => x.uid === user?.id)?.nick || '本機';
+  const finish = (d) =>
+    P.completePlan(d, f.planId, rows, { meal: f.meal, adult: +f.adult, kids: +f.kids, author });
+  const afterCook = () => {
+    if (f.planId) openCalendar(P.date());
+  };
   const k = P.kitchen(doc),
     names = rows.map((r) => r.name);
   const favoriteMeal = k.saved.some((s) => s.meal === f.meal && s.names.join('|') === names.join('|'));
   const draw = (next = rows) => showMenu(f, [next], 0, fromBook, backMix, state);
   const editLinks = {};
   function replace(only = -1) {
-    const changed = P.rotate(doc, f, rows, state.locked, only, state.seen);
+    const changed = P.rotate(freeDoc(f.planId), f, rows, state.locked, only, state.seen);
     if (changed.every((r, i) => r.name === rows[i].name))
       return toast(
         state.locked.length === rows.length
@@ -1227,7 +1826,7 @@ function showMenu(f, sets, index, fromBook = false, backMix = null, state = { lo
   const fmt = (p) => `${p.name} ${p.qty} ${p.unit}`;
   const gap = (p) => `${p.name} ${p.missing} ${p.unit}`;
   const summary = rows.map((r) => `${r.soup ? '湯' : '菜'}｜${r.name}（${r.min} 分鐘）`);
-  if (!fromBook) recent[f.meal] = { f, rows, state };
+  if (!fromBook && !f.planId) recent[f.meal] = { f, rows, state };
   if (!fromBook && $('#recipe')) render();
   const text = [
     title + '　' + f.adult + ' 大 ' + f.kids + ' 小',
@@ -1244,7 +1843,8 @@ function showMenu(f, sets, index, fromBook = false, backMix = null, state = { lo
     <div class="mealstatus ${missing.length ? 'shortage' : ''}">${missing.length ? (changed ? '庫存有變動 · ' : '') + '還缺 ' + missing.length + ' 種食材' : pending.length ? '食材齊全，份量可調整' : '整餐庫存足夠'}
     ${missing.length ? '<small>' + missing.map(gap).join('、') + '</small>' : ''}
     ${pending.length ? '<small>' + pending.map((p) => p.name).join('、') + ' 已有，用量可依手邊份量調整。</small>' : ''}</div>
-    <div class="menubar">${btn('next', '換一組', 'link')}${btn('starMeal', favoriteMeal ? '♥ 已收藏整餐' : '♡ 收藏整餐', 'link')}${btn('shareMeal', I('copy') + '複製', 'link')}</div>
+    <div class="menubar">${f.planId ? '' : btn('next', '換一組', 'link')}${btn('starMeal', favoriteMeal ? '♥ 已收藏整餐' : '♡ 收藏整餐', 'link')}${btn('shareMeal', I('copy') + '複製', 'link')}</div>
+    <div class="planMealTools">${f.planId ? '' : btn('arrangeMeal', '＋ 排入週菜單', 'dashed')}${btn('rateMeal', '料理評分', 'dashed')}</div>
     ${rows
       .map(
         (
@@ -1252,14 +1852,16 @@ function showMenu(f, sets, index, fromBook = false, backMix = null, state = { lo
           i,
         ) => `<div class="dishLine ${state.locked.includes(r.name) ? 'frozen' : ''}"><details class="course" ${rows.length === 1 ? 'open' : ''}><summary>${picture({ name: r.parts[0].name, cat: 1 })}<span><strong>${r.name}</strong><small>${r.soup ? '湯品' : '菜色'} · ${r.min} 分鐘　看食譜</small></span>${I('down')}</summary>
       <p>${r.parts.map(fmt).join('、')}</p><ol>${r.steps.map((s) => '<li>' + s + '</li>').join('')}</ol>${recipeRef(r)}</details>
-      ${dishTools(r, i, state, k.stars.includes(r.name))}</div>`,
+      ${f.planId ? '' : dishTools(r, i, state, k.stars.includes(r.name))}</div>`,
       )
       .join('')}
     <h3>整餐用量</h3>
     ${items.map((p) => `<div class="line">${fmt(p)}<small class="${p.missing && !p.unknown ? 'danger' : ''}">${p.missing && p.unknown ? (p.stock.every((x) => x.toggle && !x.grams) ? '家裡有' : '庫存 ' + E(p.stock.map(stockLabel).join('＋'))) : p.missing ? '有 ' + (p.qty - p.missing) + '，補 ' + p.missing + ' ' + p.unit : '足夠'}</small></div>`).join('')}
     ${missing.length ? primary('need', I('basket') + '把缺料加入採買') : canUse ? primary('use', '煮好了，更新庫存') : ''}
     ${missing.length && canUse ? btn('use', '只核對已有的食材', 'wide') : ''}
-    ${backMix ? btn('backMix', fromBook ? '返回收藏' : '返回組菜', 'wide') : fromBook ? btn('catalogue', '返回食譜庫', 'wide') : btn('close', '返回調整', 'wide')}`,
+    ${!canUse ? btn('recordOnly', '只記錄已煮過', 'wide') : ''}
+    ${scheduleView().reserved.size ? ' <small>整餐庫存已扣除其他已安排菜單的預留量。</small>' : ''}
+    ${backMix ? btn('backMix', f.planId ? '返回週菜單' : fromBook ? '返回收藏' : '返回組菜', 'wide') : fromBook ? btn('catalogue', '返回食譜庫', 'wide') : btn('close', '返回調整', 'wide')}`,
     null,
     {
       backMix,
@@ -1267,6 +1869,15 @@ function showMenu(f, sets, index, fromBook = false, backMix = null, state = { lo
       next: () => replace(),
       starMeal: () => favorite(rows, f.meal, true, () => draw()),
       shareMeal: () => copyText(text),
+      arrangeMeal: () => arrangeMeal(f, rows),
+      rateMeal: () => ratingPanel(names, () => draw()),
+      recordOnly: () =>
+        ask('記錄已煮過', '只新增今天的料理紀錄，不扣庫存。確定？', async () => {
+          await save(title + ' 已記錄烹調', finish);
+          if (!fromBook) delete recent[f.meal];
+          render();
+          afterCook();
+        }),
       need: () => {
         const check = structuredClone(doc);
         P.addMissing(check, missing);
@@ -1317,10 +1928,11 @@ function showMenu(f, sets, index, fromBook = false, backMix = null, state = { lo
           async (values) => {
             await save(title + ' 已記錄烹調', (d) => {
               P.consume(d, [...uses, ...manual], values);
-              P.recordCooking(d, rows);
+              finish(d);
             });
             if (!fromBook) delete recent[f.meal];
             render();
+            afterCook();
           },
           {
             ...Object.fromEntries(
@@ -1342,14 +1954,27 @@ function deduct(out, unknown) {
   modal(
     '核對用量',
     `<p>輸入要扣除的庫存數量。無法直接換算時會保留原有數量，可手動調整。</p>${unknown.length ? `<p class="danger">未能辨識或有多批同名品項：${E(unknown.join('、'))}</p>` : ''}
- ${list.map((x) => `<label class="line"><span>${E(x.name)}<small>剩 ${x.qty} ${E(x.unit)} ${E(x.expiry)}</small></span><input name="${x.id}" type="number" min="0" max="${x.qty}" value="${out[x.id] || 0}" required></label>`).join('')}
+ ${list.map((x) => `<label class="line"><span>${E(x.name)}<small>剩 ${x.qty} ${E(x.unit)} ${E(x.expiry)}</small>${reservedLabel(x)}</span><input name="${x.id}" type="number" min="0" max="${x.qty}" value="${out[x.id] || 0}" required></label>`).join('')}
  ${list.length ? submit('確認扣庫存') : '<p>沒有可扣除的食材。</p>'}`,
     (v) => {
       if (!Object.values(v).some((n) => +n)) throw Error('請填入使用數量。');
-      return save('已扣除食材', (d) => {
-        for (const x of d.items) if (+v[x.id]) x.qty -= +v[x.id];
-        if ($('#paste')) $('#paste').value = '';
-      });
+      const apply = () =>
+        save('已扣除食材', (d) => {
+          for (const x of d.items) if (+v[x.id]) x.qty -= +v[x.id];
+          if ($('#paste')) $('#paste').value = '';
+        });
+      if (
+        list.some(
+          (x) =>
+            +v[x.id] &&
+            (scheduleView().unknown.has(x.id) ||
+              (scheduleView().reserved.has(x.id) &&
+                (x.qty - +v[x.id]) * scheduleView().reserved.get(x.id).scale <
+                  scheduleView().reserved.get(x.id).amount)),
+        )
+      )
+        return ask('核對已預留庫存', '扣除後可能會造成已安排的菜單缺料。仍要更新實際庫存嗎？', apply);
+      return apply();
     },
   );
 }
@@ -1360,7 +1985,7 @@ function settings() {
     '家庭與設定',
     `<strong>${E(home?.title || (memoryOnly ? '暫存體驗' : '本機體驗'))}</strong><p>${user ? E(user.email) + ' · ' + (failed ? '同步失敗' : '已連結雲端') : memoryOnly ? '此環境關閉後即清除資料，請先匯出。' : '資料只保存在目前的瀏覽器。'}</p>
  ${user ? line('family', '成員與邀請') + line('sync', '立即同步') + line('password', '更改密碼') : client ? line('login', '登入或註冊') : '<p>部署並連結 Supabase 後即可與家人共用。</p>'}
- ${line('days', '提前 ' + doc.days + ' 天提醒')}${line('history', '最近異動')}${home?.owner ? line('backups', '雲端備份與還原') : ''}
+ ${line('days', '提前 ' + doc.days + ' 天提醒')}${line('history', '最近異動')}${line('photosList', '管理食材照片')}${home?.owner ? line('backups', '雲端備份與還原') : ''}
  ${line('export', '匯出 JSON 備份')}${!user || home.owner ? line('import', '匯入備份') : ''}
  ${line('help', '使用說明')}${user ? line('logout', '登出') : line('clear', '清空本機資料') + line('demo', '重新載入範例')}
  <small>日常食庫 V${E(CONFIG.version)}</small>`,
@@ -1408,6 +2033,9 @@ function upload() {
         () =>
           save('已匯入備份', (next) => {
             delete next.kitchen;
+            delete next.stockInfo;
+            delete next.planner;
+            delete next.undoStock;
             Object.assign(next, d);
           }),
       );
@@ -1417,7 +2045,7 @@ function upload() {
 function help() {
   modal(
     '使用說明',
-    `<h3>庫存</h3><p>按 ＋ 新增。預設只記有沒有，填品名即可。也能選「記數量」，單位可自訂或留白。知道每包有多少時，可填換算值。提醒只在 App 內顯示。</p><h3>採買</h3><p>數量小於或等於補貨門檻時，會自動出現在採買清單。點「買好了」即可入庫。</p><h3>食譜與分肉</h3><p>「用庫存組菜」可篩選食材，挑選多道菜與湯。鮭魚、比目魚與鯖魚按 1 塊等於 1 片估算。只記「有」或單位不同也可配菜，打開「只選確定足量」才要求數量可計算。家庭偏好可儲存人數、道數、時間及不吃的食材。確認煮過後會減少近期重複推薦。點食譜庫可瀏覽 210 道菜、90 道湯，用菜名或食材搜尋，展開可看做法及參考連結。自動配菜時，選午餐或晚餐，再選只用現有庫存或可補買食材。可安排 0～6 菜與 0～3 湯，至少一道。小孩按半份估算。點菜名看做法，整餐合併缺料與用量。每個餐別暫存最近一組，重新載入後清除。分肉適用於新購入的食材，餘量另存一包。</p><h3>家庭共用</h3><p>管理員產生邀請碼後交給家人。每人用自己的信箱註冊，登入後選加入家庭。每 15 秒檢查更新，編輯時暫停。請定期匯出 JSON 到其他位置。</p><h3>加入主畫面</h3><p>部署後用 Safari 分享選單或 Chrome 選單選「加入主畫面」。</p>`,
+    `<h3>庫存</h3><p>批次新增支援每行一樣食材，沒填數量就記成有。新增或編輯時可記位置、開封狀態、常用食材與照片。同名庫存可合併查看，點開逐批調整。從異動紀錄復原最近一次庫存操作。按 ＋ 新增。預設只記有沒有，填品名即可。也能選「記數量」，單位可自訂或留白。知道每包有多少時，可填換算值。提醒只在 App 內顯示。</p><h3>採買</h3><p>數量小於或等於補貨門檻時，會自動出現在採買清單。點「買好了」即可入庫。</p><h3>食譜與分肉</h3><p>「每週菜單」支援四餐、預留食材、整週採買和家庭評分；「用庫存組菜」可篩選食材，挑選多道菜與湯。鮭魚、比目魚與鯖魚按 1 塊等於 1 片估算。只記「有」或單位不同也可配菜，打開「只選確定足量」才要求數量可計算。家庭偏好可儲存人數、道數、時間及不吃的食材。確認煮過後會減少近期重複推薦。點食譜庫可瀏覽 210 道菜、90 道湯，用菜名或食材搜尋，展開可看做法及參考連結。自動配菜時，選午餐或晚餐，再選只用現有庫存或可補買食材。可安排 0～6 菜與 0～3 湯，至少一道。小孩按半份估算。點菜名看做法，整餐合併缺料與用量。每個餐別暫存最近一組，重新載入後清除。分肉適用於新購入的食材，餘量另存一包。</p><h3>家庭共用</h3><p>管理員產生邀請碼後交給家人。每人用自己的信箱註冊，登入後選加入家庭。每 15 秒檢查更新，編輯時暫停。請定期匯出 JSON 到其他位置。</p><h3>加入主畫面</h3><p>部署後用 Safari 分享選單或 Chrome 選單選「加入主畫面」。</p>`,
   );
 }
 const site = location.origin + location.pathname,
@@ -1502,6 +2130,7 @@ function reset() {
   cat = -1;
   query = '';
   soon = search = byDate = false;
+  locationFilter = '';
 }
 function navigate(i) {
   reset();
@@ -1550,6 +2179,10 @@ async function command(a, id) {
       if (m) showMenu(m.f, [m.rows], 0, false, null, m.state);
       return;
     }
+    case 'calendar':
+      return openCalendar(P.date());
+    case 'weekShopping':
+      return weekShopping(P.weekStart(P.date()));
     case 'preferences':
       return preferences();
     case 'savedMeals':
@@ -1564,6 +2197,20 @@ async function command(a, id) {
     case 'add':
       close();
       return tab === 1 ? edit(null, true) : edit();
+    case 'batch':
+      return batchEntry();
+    case 'common':
+      return commonFoods();
+    case 'group':
+      return batchGroup(id);
+    case 'undoStock': {
+      const label = doc.undoStock?.label;
+      if (!label) return stockHistory();
+      return ask('確認復原', '復原「' + label + '」？會還原這次異動前的庫存及相關資料。', async () => {
+        await save('已復原 ' + label, (d) => P.restoreStock(d), true);
+        stockHistory();
+      });
+    }
     case 'edit':
       return edit(id);
     case 'extra':
@@ -1573,10 +2220,19 @@ async function command(a, id) {
     case 'toggle': {
       if (a === 'minus' && !x.qty) return toast('已經用完了');
       let n = a === 'toggle' ? +!x.qty : x.qty + (a === 'minus' ? -1 : 1);
-      return save(
-        x.toggle ? x.name + (n ? ' 已有' : ' 已用完') : `${x.name} 剩 ${n} ${x.unit}`,
-        (d) => (d.items.find((t) => t.id === id).qty = n),
-      );
+      const apply = () =>
+        save(x.toggle ? x.name + (n ? ' 已有' : ' 已用完') : `${x.name} 剩 ${n} ${x.unit}`, (d) => {
+          const t = d.items.find((t) => t.id === id);
+          if (!t.qty && n && t.opened) t.opened = '';
+          t.qty = n;
+        });
+      const reservation = scheduleView().reserved.get(id);
+      if (
+        n < x.qty &&
+        ((reservation && n * reservation.scale < reservation.amount) || scheduleView().unknown.has(id))
+      )
+        return ask('庫存已安排菜單', '本次扣除可能造成已安排的菜單缺料。仍要更新實際庫存嗎？', apply);
+      return apply();
     }
     case 'buy':
       return purchased(id);
@@ -1595,7 +2251,9 @@ async function command(a, id) {
         save('已更新提醒', (d) => (d.days = +v.days)),
       );
     case 'history':
-      return modal('最近異動', doc.log.map((l) => `<p>${E(l)}</p>`).join('') || '<p>還沒有紀錄。</p>');
+      return stockHistory();
+    case 'photosList':
+      return photosList();
     case 'help':
       return help();
     case 'export':
@@ -1664,6 +2322,16 @@ document.addEventListener('click', (e) => {
 sheet.addEventListener('cancel', (e) => {
   e.preventDefault();
   if (!busy) close();
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'mergeStock') {
+    mergeStock = e.target.checked;
+    $('#rows').innerHTML = inventory();
+  }
+  if (e.target.id === 'locationFilter') {
+    locationFilter = e.target.value;
+    $('#rows').innerHTML = inventory();
+  }
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'query') {
