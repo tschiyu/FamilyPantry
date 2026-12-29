@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
 pushd "%~dp0" || exit /b 1
-echo FamilyPantry V1.1.1 - GitHub update
+echo FamilyPantry V2.0.0 - GitHub update
 if /i "%~1"=="--check-origin" (
   echo Read-only local origin check. Press Enter for the default directory.
 ) else (

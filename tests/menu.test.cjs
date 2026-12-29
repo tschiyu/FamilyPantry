@@ -1,7 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const P = require('../web/core.js');
-const base = { meal: '晚餐', source: 'stock', mains: 3, soups: 1, adult: 2, kids: 2, wish: '', time: 40 };
+const base = {
+  strict: true,
+  meal: '晚餐',
+  source: 'stock',
+  mains: 3,
+  soups: 1,
+  adult: 2,
+  kids: 2,
+  wish: '',
+  time: 40,
+};
 const plan = (doc, opts = {}) => P.menus(doc, { ...base, ...opts });
 const make = (...items) => ({ ...P.empty(), items });
 const egg = (qty, day = 2) => P.item('雞蛋', 1, qty, '顆', 0, day);
@@ -184,4 +194,210 @@ test('a suggested meal can feature a preferred ingredient without using it in ev
   assert.equal(menu.filter((r) => r.wishes.includes('豆腐')).length, 1);
   assert.equal(menu.length, 6);
   assert.equal(P.ingredient('牛奶'), P.ingredient('鮮奶'));
+});
+
+test('Two frozen salmon pieces with no weight or date supply two slices and keep the stored unit', () => {
+  const d = make(P.item('鮭魚', 0, 2, '塊', 0));
+  const fish = P.recipes(d, 2, 120).find((r) => r.name === '香煎鮭魚');
+  assert.equal(fish.parts[0].have, 2);
+  const menu = plan(d, { mains: 1, soups: 0, kids: 0 })[0];
+  assert.equal(menu[0].name, fish.name);
+  const b = P.budget(d, menu);
+  assert.deepEqual(b.missing, []);
+  assert.equal(b.uses[0].unit, '塊');
+  P.addMissing(d, b.missing);
+  assert.equal(d.shopping.length, 0);
+  assert.equal(P.parseUsage(d, '鮭魚 1 片').out[d.items[0].id], 1);
+  P.consume(d, b.uses, { [d.items[0].id]: 1 });
+  assert.equal(d.items[0].qty, 1);
+  assert.equal(d.items[0].unit, '塊');
+  assert.equal(P.budget(d, menu).toBuy[0].missing, 1);
+  d.shopping = [{ id: P.id(), name: '鮭魚', cat: 0, qty: 1, unit: '塊' }];
+  P.addMissing(d, P.budget(d, menu).missing);
+  assert.equal(d.shopping.length, 1);
+  assert.equal(d.shopping[0].qty, 1);
+});
+test('Fish equivalence is scoped and follows batch expiry and actual demand', () => {
+  const d = make(
+    P.item('鮭魚', 0, 2, '塊', 0, 4),
+    P.item('冷凍鮭魚排', 0, 1, '片', 0, 1),
+    P.item('鮭魚', 0, 3, '塊', 0, -1),
+    P.item('鮭魚鬆', 0, 10, '塊', 0),
+    P.item('鮭魚', 4, 7, '片', 0),
+  );
+  const b = P.budget(d, rows('香煎鮭魚', '香煎鮭魚佐花椰菜'));
+  assert.deepEqual(
+    b.uses.map((x) => [x.unit, x.amount]),
+    [
+      ['片', 1],
+      ['塊', 2],
+    ],
+  );
+  assert.equal(b.toBuy.find((p) => p.name === '鮭魚').missing, 1);
+  assert.equal(P.budget(make(P.item('鮭魚', 0, 1, '包', 500)), rows('香煎鮭魚')).pending.length, 1);
+  assert.equal(P.budget(make(P.item('雞蛋', 1, 2, '塊', 0)), rows('家常煎蛋')).uses.length, 0);
+  const q = make(P.item('鯖魚片', 0, 2, '塊', 0));
+  assert.equal(P.budget(q, rows('乾煎鯖魚')).missing.length, 0);
+});
+test('Existing food with an unknown amount is pending and never added as a shopping gap', () => {
+  const d = make({ ...P.item('蝦仁', 0, 1, '包', 0), toggle: true }, P.item('鮭魚', 0, 2, '塊', 0));
+  const soup = P.combinations(d, 2, ['鮭魚', '蝦'], true);
+  assert.deepEqual(
+    soup.map((x) => x.name),
+    ['鮭魚鮮蝦清湯'],
+  );
+  const b = P.budget(d, soup);
+  assert.equal(b.pending[0].name, '蝦仁');
+  assert.deepEqual(b.toBuy, []);
+  P.addMissing(d, b.missing);
+  assert.deepEqual(d.shopping, []);
+  P.consume(d, b.uses, {});
+  assert.deepEqual(
+    d.items.map((x) => x.qty),
+    [1, 1],
+  );
+});
+test('Mixing inventory uses the same totals and never invents food, including for a shared ingredient', () => {
+  const d = make(
+    P.item('鮭魚', 0, 2, '塊', 0),
+    P.item('比目魚', 0, 3, '塊', 0),
+    P.item('地瓜', 0, 1, '包', 250),
+    P.item('蝦仁', 0, 200, '克', 0),
+  );
+  const list = P.combinations(d, 2);
+  assert(list.length >= 8);
+  assert.equal(new Set(list.map((r) => r.name)).size, list.length);
+  for (const r of list) assert.deepEqual(P.budget(d, [r]).missing, []);
+  const duo = P.combinations(d, 2, ['鮭魚', '地瓜'], true);
+  assert.deepEqual(
+    duo.map((r) => r.name),
+    ['香煎鮭魚佐地瓜'],
+  );
+  const b = P.budget(d, [...duo, list.find((r) => r.name === '鮭魚鮮蝦清湯')]);
+  assert.equal(b.toBuy[0].missing, 1);
+  assert.equal(P.combinations(P.empty(), 2).length, 0);
+  assert.equal(P.combinations(d, 3, ['鮭魚', '地瓜'], true).length, 0);
+  const only = make(P.item('比目魚', 0, 2, '塊', 0));
+  assert.equal(plan(only, { mains: 1, soups: 0, kids: 0, includeMix: true })[0][0].name, '香煎比目魚');
+});
+
+test('Default mode accepts packaging and presence alone, while precise mode requires evidence', () => {
+  const d = make({ ...P.item('蝦仁', 0, 1, '份', 0), toggle: true }, P.item('雞蛋', 1, 2, '盒', 0));
+  const options = {
+    source: 'stock',
+    adult: 2,
+    kids: 0,
+    mains: 1,
+    soups: 0,
+    time: 20,
+    wish: '蝦仁',
+    includeMix: true,
+  };
+  const menu = P.menus(d, options)[0];
+  assert.equal(menu[0].name, '蝦仁滑蛋');
+  assert.deepEqual(P.menus(d, { ...options, strict: true }), []);
+  const b = P.budget(d, menu);
+  assert.equal(b.pending.length, 2);
+  assert.equal(b.toBuy.length, 0);
+  assert.equal(b.uses.length, 0);
+  const before = structuredClone(d);
+  P.addMissing(d, b.missing);
+  P.consume(d, b.manual, {});
+  assert.deepEqual(d, before);
+  P.consume(d, b.manual, { [d.items[0].id]: 1, [d.items[1].id]: 1 });
+  assert.deepEqual(
+    d.items.map((x) => x.qty),
+    [0, 1],
+  );
+  assert(P.valid(d));
+});
+test('No assigned unit is required for the 90 recipes, but missing, expired and household goods never qualify', () => {
+  for (const recipe of book) {
+    const d = make(...recipe.parts.map((p) => ({ ...P.item(p.name, 1, 1, '份', 0), toggle: true })));
+    const r = P.recipes(d, 2, 120).find((z) => z.name === recipe.name);
+    assert(
+      r.parts.every((p) => p.unknown),
+      recipe.name,
+    );
+    assert(
+      P.combinations(d, 2).some((z) => z.name === recipe.name),
+      recipe.name,
+    );
+    const b = P.budget(d, [recipe]);
+    assert.equal(b.toBuy.length, 0);
+    assert.equal(b.manual.length, recipe.parts.length);
+    assert.equal(b.uses.length, 0);
+  }
+  for (const x of [
+    P.item('鮭魚', 0, 0, '包', 0),
+    P.item('鮭魚', 0, 2, '包', 0, -1),
+    P.item('鮭魚', 4, 2, '包', 0),
+    P.item('鮭魚鬆', 0, 1, '包', 0),
+  ]) {
+    const d = make(x);
+    assert.equal(plan(d, { strict: false, mains: 1, soups: 0, kids: 0 }).length, 0);
+    assert.equal(P.budget(d, rows('香煎鮭魚')).toBuy.length, 1);
+  }
+});
+test('Precise egg boxes and milk bottles preserve unopened packs, expiry and loose amounts', () => {
+  for (const [name, u, each, kind, qty] of [
+    ['雞蛋', '盒', 10, '顆', 3],
+    ['鮮奶', '瓶', 950, '毫升', 200],
+    ['鮭魚', '包', 4, '片', 1],
+  ]) {
+    const x = { ...P.item(name, 1, 2, u, 0, 6), packSize: each, packUnit: kind };
+    const d = make(x);
+    assert(P.valid(d));
+    const b = P.budget(d, [{ parts: [{ name, key: name, unit: kind, qty }] }]);
+    assert.deepEqual(b.missing, []);
+    P.consume(d, b.uses, {});
+    assert.equal(d.items.length, 2);
+    assert.equal(d.items[0].packSize, each);
+    assert.equal(d.items[0].qty, 1);
+    assert.equal(d.items[1].qty, each - qty);
+    assert.equal(d.items[1].unit, kind);
+    assert.equal(d.items[1].packSize, undefined);
+    assert.equal(d.items[1].expiry, x.expiry);
+    assert(P.valid(JSON.parse(JSON.stringify(d))));
+    d.items[0].qty = 0;
+    assert(!P.lists(d).low.length);
+    d.items[0].packSize = -1;
+    assert(!P.valid(d));
+  }
+});
+test('Same unknown package is shown once for the whole meal. An exact shortage is still a shortage.', () => {
+  const d = make(P.item('雞蛋', 1, 1, '盒', 0));
+  const b = P.budget(d, rows('蛋花清湯', '家常煎蛋'));
+  assert.equal(b.manual.length, 1);
+  assert.equal(b.pending[0].qty, 4);
+  assert.throws(() => P.consume(d, b.manual, { [d.items[0].id]: 2 }));
+  P.consume(d, b.manual, { [d.items[0].id]: 1 });
+  assert.equal(d.items[0].qty, 0);
+  const few = make(egg(3));
+  assert.equal(plan(few, { strict: false, mains: 1, soups: 1, kids: 0 }).length, 0);
+  assert.equal(P.budget(few, rows('蛋花清湯', '家常煎蛋')).toBuy[0].missing, 1);
+});
+test('A different shopping unit prevents duplicate purchases, without claiming the amount is enough', () => {
+  const d = P.empty();
+  d.shopping = [{ id: P.id(), name: '雞蛋', unit: '盒', qty: 1, cat: 1 }];
+  P.addMissing(d, P.budget(d, rows('番茄炒蛋')).toBuy);
+  assert.equal(d.shopping.length, 2);
+  assert.equal(d.shopping.filter((x) => x.name === '雞蛋').length, 1);
+  assert.equal(d.shopping[0].qty, 1);
+  const m = make(P.item('雞蛋', 1, 3, '粒', 0), P.item('鮮奶', 1, 1, 'Ｌ', 0));
+  assert.equal(P.budget(m, rows('家常煎蛋')).toBuy.length, 0);
+  assert.equal(P.factor(m.items[1], '毫升'), 1000);
+});
+test('Open containers are consumed first within an expiry date, and one empty food has one reminder', () => {
+  const d = make(
+    { ...P.item('雞蛋', 1, 1, '盒', 0, 4), packSize: 10, packUnit: '顆' },
+    P.item('雞蛋', 1, 2, '顆', 0, 4),
+  );
+  const b = P.budget(d, rows('家常煎蛋'));
+  assert.equal(b.uses[0].id, d.items[1].id);
+  P.consume(d, b.uses, {});
+  assert.equal(d.items[0].qty, 1);
+  assert.equal(P.lists(d).low.length, 0);
+  d.items[0].qty = 0;
+  assert.equal(P.lists(d).low.length, 1);
 });

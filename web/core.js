@@ -95,6 +95,12 @@ const Pantry = (() => {
           common(x) &&
           int(x.low) &&
           int(x.grams, 9999999) &&
+          ((x.packSize === undefined && x.packUnit === undefined) ||
+            (int(x.packSize) &&
+              x.packSize > 0 &&
+              recipeUnit(x.name) === x.packUnit &&
+              !!x.packUnit &&
+              !x.toggle)) &&
           str(x.note, 160) &&
           typeof x.toggle === 'boolean' &&
           (!x.toggle || x.qty <= 1) &&
@@ -115,21 +121,26 @@ const Pantry = (() => {
     const groups = new Map(),
       extra = d.shopping;
     for (const x of d.items) {
-      let k = JSON.stringify([x.name, x.cat, x.unit, x.grams, x.toggle]);
+      let k = JSON.stringify([x.name, x.cat, x.unit, x.grams, x.toggle, x.packSize, x.packUnit]);
       if (!groups.has(k)) groups.set(k, { ...x, qty: 0 });
       let g = groups.get(k);
       g.low = Math.max(g.low, x.low);
       if (left(x) >= 0) g.qty += x.qty;
     }
-    const low = [...groups.values()].filter(
-      (x) =>
+    const all = [...groups.values()];
+    const low = all.filter(
+      (x, index) =>
         x.qty <= x.low &&
-        !extra.some(
-          (y) => x.cat !== 4 && y.cat !== 4 && y.name === x.name && unitOf(y.unit) === unitOf(x.unit),
-        ),
+        !(
+          x.cat !== 4 &&
+          !x.qty &&
+          !x.low &&
+          all.some((y, j) => sameFood(x, y) && (y.qty > 0 || y.low > 0 || j < index))
+        ) &&
+        !extra.some((y) => x.cat !== 4 && y.cat !== 4 && sameFood(x, y)),
     );
     const have = d.items.filter(
-      (x) => x.qty > x.low && left(x) >= 0 && ![...low, ...extra].some((y) => y.name === x.name),
+      (x) => x.qty > x.low && left(x) >= 0 && ![...low, ...extra].some((y) => sameFood(x, y)),
     );
     return { low, extra, have };
   }
@@ -145,6 +156,9 @@ const Pantry = (() => {
           x.unit === source.unit &&
           !x.toggle &&
           !x.grams &&
+          !x.packSize &&
+          !source.grams &&
+          !source.packSize &&
           x.expiry === expiry,
       );
     if (target && (!target.qty || target.expiry === expiry)) {
@@ -155,6 +169,7 @@ const Pantry = (() => {
         ...item(source.name, source.cat, qty, source.unit, source.grams || 0),
         expiry,
         toggle: !!source.toggle,
+        ...(source.packSize ? { packSize: source.packSize, packUnit: source.packUnit } : {}),
       });
     }
   }
@@ -898,11 +913,133 @@ const Pantry = (() => {
     '肉類',
     '蛋豆',
   ];
+  // Inventory-only ideas combine known cooking methods with the ingredients actually on hand.
+  function mixIdeas(stock) {
+    const ideas = [];
+    const add = (name, minutes, parts, method, group) =>
+      ideas.push([name, minutes, parts, method, group]);
+    const veg = {
+      地瓜: 200,
+      南瓜: 200,
+      馬鈴薯: 200,
+      花椰菜: 180,
+      高麗菜: 180,
+      菠菜: 160,
+      青江菜: 180,
+      玉米筍: 150,
+      杏鮑菇: 150,
+      香菇: 100,
+      毛豆: 120,
+      四季豆: 160,
+      紅蘿蔔: 120,
+    };
+    const sides = Object.keys(veg).filter((k) => stock.has(k));
+    const prepare = (v) =>
+      ['地瓜', '南瓜', '馬鈴薯', '紅蘿蔔'].includes(v)
+        ? v + '去皮切小塊，蒸至鬆軟。'
+        : v + '洗淨切成適口大小，用滾水煮至全熟，瀝乾。';
+    const fish = ['鮭魚', '比目魚', '鯖魚'].filter((k) => stock.has(k));
+    for (const f of fish) {
+      const pan = f + '去刺、擦乾後薄撒鹽，熱油鍋兩面煎香，轉小火煎至中心熟透。';
+      if (f === '比目魚')
+        add(
+          '香煎比目魚',
+          15,
+          f + ':2:片',
+          '魚片退冰後擦乾，兩面薄撒鹽。|平底鍋抹油，中小火煎到定型再翻面，煎至中心熟透。',
+          '海鮮',
+        );
+      for (const v of sides) {
+        if (f !== '鮭魚' || v !== '花椰菜')
+          add(
+            '香煎' + f + '佐' + v,
+            30,
+            f + ':2:片 ' + v + ':' + veg[v] + ':克',
+            prepare(v) + '|' + pan + '|把' + v + '拌少許鹽與胡椒，放在魚排旁。',
+            '海鮮',
+          );
+        if (['高麗菜', '青江菜', '香菇', '南瓜'].includes(v))
+          add(
+            v + f + '湯',
+            25,
+            f + ':1:片 ' + v + ':' + veg[v] + ':克',
+            v + '洗淨切小塊，加入三碗水煮至軟。|' + f + '去刺切塊，放入湯中煮至中心熟透，加鹽調味。',
+            '湯品',
+          );
+      }
+      if (stock.has('蝦'))
+        add(
+          f + '鮮蝦清湯',
+          20,
+          f + ':1:片 蝦:100:克',
+          f + '剔刺切塊，蝦仁去腸泥。|三碗水煮滾，先下魚塊，再加入蝦仁，煮至魚蝦熟透，加鹽和胡椒。',
+          '湯品',
+        );
+    }
+    for (const v of sides) {
+      const part = v + ':' + veg[v] + ':克';
+      if (['地瓜', '馬鈴薯', '南瓜'].includes(v))
+        add('清蒸' + v, 25, part, prepare(v) + '|以筷子確認中心已鬆軟，盛盤後撒少許鹽。', '蔬菜');
+      if (stock.has('蝦') && v !== '花椰菜')
+        add(
+          '鮮蝦拌' + v,
+          25,
+          '蝦:150:克 ' + part,
+          prepare(v) + '|蝦仁去腸泥，熱鍋加少許油炒至全熟。|放入' + v + '，加鹽和胡椒輕拌均勻。',
+          '海鮮',
+        );
+      if (stock.has('雞蛋') && !['毛豆', '紅蘿蔔'].includes(v))
+        add(
+          v + '烘蛋',
+          30,
+          part + ' 雞蛋:3:顆',
+          prepare(v) +
+            '|雞蛋加鹽打散，拌入切碎的' +
+            v +
+            '。|熱鍋抹油倒入蛋液，小火加蓋煎至凝固，再翻面煎至全熟。',
+          '蛋豆',
+        );
+      for (const meat of ['豬', '牛', '雞胸肉'])
+        if (stock.has(meat) && ['杏鮑菇', '香菇', '青江菜', '四季豆', '玉米筍', '菠菜'].includes(v)) {
+          const label = labels[meat] || meat;
+          add(
+            v + '炒' + label,
+            25,
+            meat + ':180:克 ' + part,
+            prepare(v) +
+              '|' +
+              label +
+              '切薄片，加少許鹽和胡椒，熱油下鍋炒至全熟。|加入' +
+              v +
+              '翻炒均勻，起鍋前調味。',
+            '肉類',
+          );
+        }
+    }
+    if (stock.has('蝦') && stock.has('雞蛋'))
+      add(
+        '蝦仁滑蛋',
+        12,
+        '蝦:120:克 雞蛋:3:顆',
+        '蝦仁去腸泥炒熟，雞蛋加鹽打散。|轉小火倒入蛋液，輕推至蛋液完全凝固。',
+        '蛋豆',
+      );
+    return ideas;
+  }
   const ingredientKeys = new Set(
     dishes.flatMap((row) => row[2].split(' ').map((item) => item.split(':')[0])),
   );
   const otherNames = new Map(
     Object.entries({
+      地瓜: '地瓜',
+      番薯: '地瓜',
+      甘藷: '地瓜',
+      甘薯: '地瓜',
+      比目魚: '比目魚',
+      比目魚片: '比目魚',
+      比目魚排: '比目魚',
+      鮭魚排: '鮭魚',
+      鯖魚排: '鯖魚',
       乾燥紫菜: '乾紫菜',
       紫菜: '乾紫菜',
       海帶芽乾: '乾海帶芽',
@@ -998,6 +1135,7 @@ const Pantry = (() => {
   };
   function ingredient(name) {
     const n = name.replace(/\s+/g, '').replace(/^(?:有機|新鮮|冷凍|冷藏|國產|台灣|臺灣|進口)+/, '');
+    if (/鮭魚(?:鬆|酥|卵|罐頭|丸|漿|飯糰)|鮭魚切丁|鮭魚丁/.test(n)) return '';
     if (otherNames.has(n)) return otherNames.get(n);
     if (ingredientKeys.has(n) && !['豬', '牛', '蝦'].includes(n)) return n;
     if (
@@ -1019,6 +1157,10 @@ const Pantry = (() => {
   const equivalents = new Map([
     ['g', '克'],
     ['公克', '克'],
+    ['克重', '克'],
+    ['毫公升', '毫升'],
+    ['c.c.', '毫升'],
+    ['公升裝', '公升'],
     ['個', '顆'],
     ['枚', '顆'],
     ['kg', '公斤'],
@@ -1032,16 +1174,45 @@ const Pantry = (() => {
     ['枝', '支'],
     ['罐頭', '罐'],
   ]);
-  const unitOf = (u) => equivalents.get(u.trim().toLowerCase()) || u.trim();
+  const unitOf = (u) => equivalents.get(u.normalize('NFKC').trim().toLowerCase()) || u.trim();
+  const recipeUnits = new Map(
+    dishes.flatMap((row) =>
+      row[2].split(' ').map((str) => {
+        const [key, , unit] = str.split(':');
+        return [key, unit];
+      }),
+    ),
+  );
+  recipeUnits.set('地瓜', '克');
+  recipeUnits.set('比目魚', '片');
+  const recipeUnit = (name) => recipeUnits.get(ingredient(name)) || '';
+  function sameFood(x, y) {
+    if (x.cat === 4 || y.cat === 4) return x.cat === y.cat && x.name === y.name;
+    const key = ingredient(x.name);
+    return key ? key === ingredient(y.name) : x.name.trim() === y.name.trim();
+  }
+  // Only fillet-based recipes count a whole piece as one slice. Never infer grams or pack size.
+  function sameCount(key, a, b) {
+    const u = unitOf(a),
+      v = unitOf(b);
+    return (
+      u === v ||
+      (['雞蛋', '皮蛋', '貢丸', '番茄', '洋蔥', '青椒'].includes(key) &&
+        ['顆', '粒'].includes(u) &&
+        ['顆', '粒'].includes(v)) ||
+      (['鮭魚', '比目魚', '鯖魚'].includes(key) && ['片', '塊'].includes(u) && ['片', '塊'].includes(v))
+    );
+  }
   function factor(x, unit) {
     const u = unitOf(x.unit);
     if (x.toggle && !x.grams) return 0;
-    if (u === unit) return 1;
+    if (x.packSize && x.packUnit === unit && !x.toggle) return x.packSize;
+    if (u === unit || sameCount(ingredient(x.name), u, unit)) return 1;
     if (unit === '毫升' && u === '公升') return 1000;
     if (unit === '根' && u === '支') return 1;
     if (unit === '支' && u === '根') return 1;
     if (unit !== '克') return 0;
-    return u === '公斤' ? 1000 : x.grams || 0;
+    return u === '公斤' ? 1000 : ['台斤', '臺斤'].includes(u) ? 600 : x.grams || 0;
   }
   function supplies(d) {
     const map = new Map();
@@ -1053,24 +1224,36 @@ const Pantry = (() => {
     }
     return map;
   }
-  function recipes(d, people, time, wish = '') {
+  function recipes(d, people, time, wish = '', withMix = false) {
     const terms = wish
         .trim()
         .split(/[\s,，、]+/)
         .filter(Boolean),
       stock = supplies(d);
-    return dishes
+    const pool = withMix ? dishes.concat(mixIdeas(stock)) : dishes;
+    return pool
       .map(([name, min, ingredients, steps, category, url, source], index) => {
         let score = 0;
         const parts = ingredients.split(' ').map((v) => {
           const [key, num, unit] = v.split(':');
           const qty = Math.max(1, Math.round((+num * people) / 2));
-          const batches = (stock.get(key) || []).filter((x) => factor(x, unit));
+          const matching = stock.get(key) || [];
+          const batches = matching.filter((x) => factor(x, unit));
           const have = batches.reduce((n, x) => n + x.qty * factor(x, unit), 0);
-          const x = batches[0];
-          score += have ? 4 : -5;
+          const x = batches[0] || matching[0];
+          score += have ? 4 : matching.length ? 2 : -5;
           if (x && left(x) <= d.days) score += 3;
-          return { key, name: labels[key] || key, x, qty, unit, have };
+          return {
+            key,
+            name: labels[key] || key,
+            x,
+            qty,
+            unit,
+            have,
+            unknown: have < qty && matching.length > batches.length,
+            unmeasured: matching.length > batches.length,
+            stock: matching,
+          };
         });
         const description = [name, ...parts.flatMap((p) => [p.name, p.x?.name || ''])].join(' ');
         const wishes = [
@@ -1082,6 +1265,7 @@ const Pantry = (() => {
         score += wishes.length * 42 + (wishes.length && parts.length <= 2 ? 5 : 0);
         return {
           name,
+          mixed: index >= dishes.length,
           min,
           category: category || categories[index] || '湯品',
           url,
@@ -1097,6 +1281,22 @@ const Pantry = (() => {
       .sort((a, b) => b.score - a.score);
   }
 
+  function combinations(d, people, focus = [], all = false) {
+    return recipes(d, people, 120, '', true)
+      .filter(
+        (r) =>
+          r.parts.every((p) => p.have >= p.qty || p.unknown) &&
+          (!focus.length || focus[all ? 'every' : 'some']((k) => r.parts.some((p) => p.key === k))),
+      )
+      .sort(
+        (a, b) =>
+          Number(a.parts.some((p) => p.unknown)) - Number(b.parts.some((p) => p.unknown)) ||
+          b.parts.filter((p) => focus.includes(p.key)).length -
+            a.parts.filter((p) => focus.includes(p.key)).length ||
+          a.min - b.min ||
+          b.score - a.score,
+      );
+  }
   // Rebuild the shopping gap and the deduction from the same totals, even on reopening a menu.
   function budget(d, rows) {
     const stock = supplies(d),
@@ -1111,11 +1311,30 @@ const Pantry = (() => {
     for (const p of items) {
       p.missing = p.qty;
       p.unknown = false;
-      for (const x of stock.get(p.key) || []) {
+      p.stock = stock.get(p.key) || [];
+      p.manual = [];
+      // Within one expiry date, finish loose units before opening another pack.
+      const ordered = p.stock
+        .slice()
+        .sort(
+          (a, b) => left(a) - left(b) || Number(factor(a, p.unit) > 1) - Number(factor(b, p.unit) > 1),
+        );
+      for (const x of ordered) {
         if (!p.missing) break;
         const scale = factor(x, p.unit);
         if (!scale) {
           p.unknown = true;
+          p.manual.push({
+            id: x.id,
+            name: x.name,
+            unit: x.unit,
+            expiry: x.expiry,
+            toggle: x.toggle,
+            scale: 1,
+            max: x.qty,
+            amount: 0,
+            manual: true,
+          });
           continue;
         }
         const amount = Math.min(p.missing, scale * x.qty);
@@ -1124,14 +1343,22 @@ const Pantry = (() => {
           id: x.id,
           name: x.name,
           expiry: x.expiry,
-          unit: p.unit,
+          unit: scale === 1 && !x.packSize && sameCount(p.key, x.unit, p.unit) ? x.unit : p.unit,
           scale,
           amount,
           max: x.qty * scale,
         });
       }
     }
-    return { items, uses, missing: items.filter((x) => x.missing) };
+    const missing = items.filter((p) => p.missing);
+    return {
+      items,
+      uses,
+      missing,
+      pending: missing.filter((p) => p.unknown),
+      manual: missing.flatMap((p) => p.manual),
+      toBuy: missing.filter((p) => !p.unknown),
+    };
   }
 
   // Enumerate distinct sets in score order. Reject shortages immediately in stock-only mode.
@@ -1140,9 +1367,11 @@ const Pantry = (() => {
       s = +f.soups;
     if (![n, s].every(Number.isInteger) || n < 0 || s < 0 || n > 6 || s > 3 || !(n + s))
       throw Error('請選 0～6 道菜、0～3 道湯，合計至少一道。');
-    const all = recipes(d, +f.adult + +f.kids / 2, +f.time, f.wish);
+    const all = recipes(d, +f.adult + +f.kids / 2, +f.time, f.wish, f.source === 'stock' && f.includeMix);
     const stockOnly = f.source === 'stock';
-    const eligible = all.filter((r) => !stockOnly || r.parts.every((p) => p.have >= p.qty));
+    // Units affect confidence, not the existence of a fresh ingredient.
+    const canCover = (part, amount) => amount <= part.have || (!f.strict && part.unmeasured);
+    const eligible = all.filter((r) => !stockOnly || r.parts.every((p) => canCover(p, p.qty)));
     const groups = [eligible.filter((r) => !r.soup), eligible.filter((r) => r.soup)];
     if (groups[0].length < n || groups[1].length < s) return [];
     // Start with the scarcer category to avoid enumerating millions of impossible menus.
@@ -1156,7 +1385,8 @@ const Pantry = (() => {
       selected = [],
       best = [];
     let found = 0,
-      limit = 12000;
+      limit = 12000,
+      visited = 0;
     const seen = new Set();
     function search(group, start, leftCount, score) {
       if (!leftCount) {
@@ -1182,12 +1412,12 @@ const Pantry = (() => {
         leftCount > 1 &&
         counts[1] &&
         selected.length &&
-        groups[1].filter((r) => r.parts.every((p) => (used.get(p.key) || 0) + p.qty <= p.have)).length <
-          counts[1]
+        groups[1].filter((r) => r.parts.every((p) => canCover(p, (used.get(p.key) || 0) + p.qty)))
+          .length < counts[1]
       )
         return;
       for (let i = start; i <= pool.length - leftCount; i++) {
-        if (found >= limit) return;
+        if (found >= limit || ++visited > 180000) return;
         const row = pool[i];
         let valid = true,
           delta = row.score;
@@ -1199,11 +1429,11 @@ const Pantry = (() => {
         for (const p of row.parts) {
           const was = used.get(p.key) || 0;
           if (was + p.qty > p.have) {
-            if (stockOnly) {
+            if (stockOnly && !canCover(p, was + p.qty)) {
               valid = false;
               break;
             }
-            delta -= was <= p.have ? 9 : 3;
+            delta -= p.unmeasured ? (was ? 6 : 1) : was <= p.have ? 9 : 3;
           }
           if (was) delta -= 7;
         }
@@ -1251,10 +1481,12 @@ const Pantry = (() => {
   }
   function addMissing(d, parts) {
     for (const p of parts) {
-      const matches = d.shopping.filter(
-        (x) => x.cat !== 4 && ingredient(x.name) === p.key && unitOf(x.unit) === p.unit,
-      );
-      const gap = p.missing - matches.reduce((n, x) => n + x.qty, 0);
+      if (p.unknown) continue;
+      const existing = d.shopping.filter((x) => x.cat !== 4 && ingredient(x.name) === p.key);
+      // One existing box may already cover the request. Never append an unverified duplicate.
+      if (existing.some((x) => !factor(x, p.unit))) continue;
+      const matches = existing.filter((x) => sameCount(p.key, x.unit, p.unit));
+      const gap = p.missing - existing.reduce((n, x) => n + x.qty * factor(x, p.unit), 0);
       if (gap <= 0) continue;
       if (matches.length) matches[0].qty += gap;
       else
@@ -1282,10 +1514,16 @@ const Pantry = (() => {
       x.qty = Math.floor(remaining / u.scale);
       const loose = remaining % u.scale;
       if (loose) {
-        // Keep unopened units. A partially used pack is represented once, in grams.
+        // Unopened packages retain their conversion. The opened one becomes loose units.
         const part = { ...x, qty: loose, unit: u.unit, grams: 0, toggle: false, low: 0 };
+        delete part.packSize;
+        delete part.packUnit;
         if (x.qty) d.items.push({ ...part, id: id() });
-        else Object.assign(x, part);
+        else {
+          delete x.packSize;
+          delete x.packUnit;
+          Object.assign(x, part);
+        }
       }
     }
   }
@@ -1301,7 +1539,9 @@ const Pantry = (() => {
         unknown.push(part);
         continue;
       }
-      const list = fresh(d).filter((x) => x.name.includes(m[1].trim()) && x.unit === m[3]);
+      const list = fresh(d).filter(
+        (x) => x.name.includes(m[1].trim()) && sameCount(ingredient(x.name), x.unit, m[3]),
+      );
       if (list.length !== 1 || !Number(m[2])) unknown.push(part);
       else out[list[0].id] = (out[list[0].id] || 0) + Number(m[2]);
     }
@@ -1322,7 +1562,10 @@ const Pantry = (() => {
     buy,
     fresh,
     ingredient,
+    recipeUnit,
+    factor,
     recipes,
+    combinations,
     menus,
     budget,
     addMissing,

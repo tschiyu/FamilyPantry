@@ -1050,3 +1050,350 @@ summary {
     font-size: 13px;
   }
 }
+.kitchenLink {
+  color: var(--g);
+  background: #e1eddf;
+}
+.kitchenLink + .shelfLink {
+  margin-top: 7px;
+}
+.mixHead,
+.mixChecks,
+.mixChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mixHead {
+  justify-content: space-between;
+  margin: 8px 0 4px;
+}
+.mixHead .link {
+  padding: 8px 0;
+}
+.mixChips {
+  max-height: 145px;
+  overflow: auto;
+  padding: 2px;
+}
+.mixChips button,
+.mixAdd,
+.mixTag {
+  font-size: 14px;
+  border-radius: 13px;
+  padding: 10px 11px;
+  background: var(--soft);
+  gap: 6px;
+  line-height: 1.5;
+}
+.mixChips small {
+  margin: 0;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+.mixChips button[aria-pressed='true'],
+.mixAdd[aria-pressed='true'] {
+  background: var(--g);
+  color: white;
+}
+.mixChecks {
+  margin: 12px 0 6px;
+  justify-content: space-between;
+}
+.mixChecks .check {
+  font-size: 14px;
+  margin: 0;
+  gap: 6px;
+}
+.mixHelp {
+  margin: 0;
+  font-size: 13px;
+}
+#mixCount {
+  font-size: 15px;
+  color: var(--g);
+  font-weight: 700;
+  margin: 16px 0 8px;
+}
+.mixDish {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: 12px 11px;
+  margin: 8px 0;
+  background: #fffef9;
+}
+.mixDish:has([aria-pressed='true']) {
+  background: #f4f8ed;
+  border-color: #95af93;
+}
+.mixDish summary {
+  padding-right: 83px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--g);
+}
+.mixDish summary::-webkit-details-marker {
+  display: none;
+}
+.mixDish summary svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+.mixDish details[open] svg {
+  transform: rotate(180deg);
+}
+.mixDish small {
+  font-size: 13px;
+  margin: 2px 0 0;
+}
+.mixDish em,
+.mixReason,
+.mixParts {
+  color: #99420a;
+  font-style: normal;
+  font-weight: 600;
+}
+.mixDish .ok {
+  color: #256545;
+}
+.mixDish .mixParts {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  font-size: 14px;
+}
+.mixDish ol {
+  font-size: 15px;
+  padding-left: 21px;
+  margin: 8px 0;
+}
+.mixAdd {
+  position: absolute;
+  right: 10px;
+  top: 14px;
+  font-size: 13px;
+  min-width: 70px;
+  padding: 11px 7px;
+}
+.mixReason:empty {
+  display: none;
+}
+.mixBar {
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  position: sticky;
+  bottom: -20px;
+  padding: 9px 0 12px;
+  margin-top: 10px;
+}
+.mixBar .primary {
+  margin: 0;
+}
+#mixSelection {
+  max-height: 110px;
+  overflow: auto;
+}
+.mixTag {
+  padding: 6px 9px;
+  font-size: 13px;
+  margin: 0 5px 7px 0;
+}
+#mixSelection small {
+  margin: 0 0 6px;
+  color: #99420a;
+}
+@media (max-width: 359px) {
+  .mixChecks .check {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .mixChips button {
+    padding: 9px 7px;
+  }
+  .mixDish summary {
+    font-size: 15px;
+  }
+  .kitchenLink span {
+    font-size: 12px;
+  }
+}
+.recipeLinks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.recipeLinks .shelfLink {
+  margin: 0;
+  padding: 11px 8px;
+  gap: 5px;
+  justify-content: flex-start;
+}
+.recipeLinks .shelfLink > svg:last-child {
+  margin-left: auto;
+  width: 15px;
+}
+.recipeLinks .shelfLink span {
+  margin-left: 0;
+  font-size: 12px;
+}
+.mixDish summary strong {
+  display: inline;
+  font-size: 16px;
+}
+.mixDish summary svg {
+  display: inline-block;
+  vertical-align: -2px;
+}
+.mixDish summary {
+  min-height: 46px;
+}
+.mixDish .mixReason {
+  margin-top: 5px;
+}
+.mixBar button:disabled,
+.mixAdd:disabled {
+  opacity: 0.64;
+}
+@media (max-width: 367px) {
+  .recipeLinks .shelfLink {
+    font-size: 14px;
+  }
+  .recipeLinks .shelfLink span {
+    display: none;
+  }
+}
+[hidden] {
+  display: none !important;
+}
+.setting input {
+  height: 100%;
+  min-height: 0;
+}
+.setting span {
+  font-size: 15px;
+  border-radius: 13px;
+}
+.setting {
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 16px;
+  margin: 6px 0 8px;
+}
+.recordTitle {
+  font-size: 15px;
+  font-weight: 650;
+  margin-top: 16px;
+}
+#recordHint,
+.lightNote {
+  color: var(--g);
+  font-size: 14px;
+  line-height: 1.6;
+}
+#presenceFields .setting {
+  margin: 12px 0;
+  background: transparent;
+  padding: 0;
+}
+#presenceFields .choices input:checked + span {
+  color: var(--g);
+  background: #dfecd8;
+  box-shadow: inset 0 0 0 1px #699073;
+}
+.unitRow {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+.unitRow button {
+  color: var(--g);
+  border-radius: 10px;
+  background: var(--soft);
+  flex: 1;
+  min-width: 16%;
+  font-size: 15px;
+  padding: 8px;
+}
+.unitRow .on {
+  background: var(--g);
+  color: white;
+}
+.advanced {
+  margin-top: 16px;
+}
+.advanced summary {
+  font-size: 15px;
+}
+.precision {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+.precision label,
+.precision small {
+  font-size: 13px;
+  margin: 0;
+  gap: 6px;
+}
+.shelf .top {
+  flex-wrap: wrap;
+}
+.shelf label.check {
+  gap: 5px;
+}
+.lightNote {
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #e5f0db;
+  margin-top: 14px;
+}
+.quickUse {
+  background: #fffef9;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 13px;
+  margin: 12px 0;
+}
+.quickUse .setting {
+  margin: 10px 0 0;
+}
+.usedPacks,
+.usedPacks label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.usedPacks {
+  margin-top: 10px;
+}
+.usedPacks label {
+  margin: 0;
+}
+.usedPacks input {
+  max-width: 74px;
+  padding: 7px;
+  text-align: center;
+  margin: 0;
+}
+.usedPacks button {
+  padding: 10px;
+}
+.line small {
+  max-width: 65%;
+  text-align: right;
+}
+.line span small {
+  text-align: left;
+  max-width: 100%;
+}
