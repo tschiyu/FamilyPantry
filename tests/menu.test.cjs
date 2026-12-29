@@ -17,9 +17,9 @@ const make = (...items) => ({ ...P.empty(), items });
 const egg = (qty, day = 2) => P.item('雞蛋', 1, qty, '顆', 0, day);
 const book = P.recipes(P.empty(), 2, 120, '');
 const rows = (...names) => names.map((name) => book.find((r) => r.name === name));
-test('90 distinct recipes, 60 dishes and 30 soups. Each ingredient has a consistent unit', () => {
-  assert.equal(new Set(book.map((r) => r.name)).size, 90);
-  assert.equal(book.filter((r) => r.soup).length, 30);
+test('300 distinct recipes, 210 dishes and 90 soups. Each ingredient has a consistent unit', () => {
+  assert.equal(new Set(book.map((r) => r.name)).size, 300);
+  assert.equal(book.filter((r) => r.soup).length, 90);
   const units = new Map();
   for (const r of book)
     for (const p of r.parts) {
@@ -311,7 +311,7 @@ test('Default mode accepts packaging and presence alone, while precise mode requ
   );
   assert(P.valid(d));
 });
-test('No assigned unit is required for the 90 recipes, but missing, expired and household goods never qualify', () => {
+test('No assigned unit is required for the 300 recipes, but missing, expired and household goods never qualify', () => {
   for (const recipe of book) {
     const d = make(...recipe.parts.map((p) => ({ ...P.item(p.name, 1, 1, '份', 0), toggle: true })));
     const r = P.recipes(d, 2, 120).find((z) => z.name === recipe.name);
@@ -400,4 +400,106 @@ test('Open containers are consumed first within an expiry date, and one empty fo
   assert.equal(P.lists(d).low.length, 0);
   d.items[0].qty = 0;
   assert.equal(P.lists(d).low.length, 1);
+});
+
+test('Recognize household labels while distinguishing prepared food from fresh ingredients', () => {
+  for (const [label, key] of Object.entries({
+    洗選蛋: '雞蛋',
+    花枝漿墨魚漿: '海鮮漿',
+    大成炸雞排: '炸雞排',
+    '冷凍鮭魚 200g': '鮭魚',
+    牛小排: '牛',
+    吐司: '吐司',
+    鮭魚茶泡飯: '',
+  }))
+    assert.equal(P.ingredient(label), key, label);
+  for (const [key, n] of P.foods()) assert.equal(P.ingredient(n), key, n);
+});
+test('Remember custom names across backup and restore. Undo and disable work for all batches', () => {
+  const d = make(P.item('家裡的魚排', 1, 2, '塊', 0, 2)),
+    [fish] = rows('香煎鮭魚');
+  assert.equal(P.budget(d, [fish]).missing.length, 1);
+  P.mapFood(d, '家裡的 魚排', '鮭魚');
+  const copy = JSON.parse(JSON.stringify(d));
+  assert(P.valid(copy));
+  assert.equal(P.budget(copy, [fish]).missing.length, 0);
+  P.mapFood(copy, '家裡的魚排', 'auto');
+  assert.equal(P.budget(copy, [fish]).missing.length, 1);
+  P.mapFood(copy, '鮭魚', '');
+  assert.equal(P.food(copy, '鮭魚'), '');
+  P.mapFood(copy, '鮭魚', 'auto');
+  assert.equal(P.food(copy, '鮭魚'), '鮭魚');
+});
+test('Pin a dish and rotate one slot or all other slots within the joint inventory budget', () => {
+  const d = P.demo(),
+    f = { ...base, kids: 0, includeMix: true, required: '香煎鮭魚' };
+  const m = P.menus(d, f)[0],
+    locks = [f.required],
+    index = m.findIndex((r) => r.name === f.required),
+    other = m.findIndex((r) => !r.soup && r.name !== f.required);
+  assert(index >= 0);
+  assert.equal(m.filter((r) => r.parts.some((p) => p.key === '鮭魚')).length, 1);
+  assert.deepEqual(P.rotate(d, f, m, locks, index), m);
+  for (const target of [other, -1]) {
+    const out = P.rotate(d, f, m, locks, target);
+    assert.notDeepEqual(out, m);
+    assert.equal(out[index], m[index]);
+    assert.deepEqual(
+      out.map((r) => r.soup),
+      m.map((r) => r.soup),
+    );
+    if (target >= 0)
+      assert.deepEqual(
+        out.filter((r, i) => i !== target),
+        m.filter((r, i) => i !== target),
+      );
+    assert.equal(new Set(out.map((r) => r.name)).size, 4);
+    assert.equal(P.budget(d, out).missing.length, 0);
+  }
+});
+test('Household preferences exclude ingredients in stock, shopping, and replacement suggestions', () => {
+  const d = P.demo();
+  d.kitchen = { avoid: '海鮮、牛肉，雞肉' };
+  for (const source of ['stock', 'shop'])
+    assert.equal(plan(d, { source, required: '香煎鮭魚' }).length, 0);
+  const check = (r) => !r.parts.some((p) => ['蝦', '牛', '雞胸肉', '雞腿肉', '鮭魚'].includes(p.key));
+  assert(P.combinations(d, 2).every(check));
+  assert(P.versions(d, { ...base, source: 'shop' }, rows('香煎鮭魚'), 0).every(check));
+});
+test('Expiry and recent cooking influence scores only during their configured windows', () => {
+  const d = P.demo();
+  const recipe = () => P.recipes(d, 2, 120).find((r) => r.name === '香煎鮭魚');
+  const urgent = recipe();
+  assert(urgent.urgent.includes('鮭魚'));
+  d.kitchen = { soon: false };
+  const before = recipe();
+  assert(before.score < urgent.score);
+  P.recordCooking(d, [before]);
+  assert(P.valid(d));
+  assert(recipe().recent && recipe().score < before.score);
+  d.kitchen.history[0].day = P.date(-7);
+  assert(!recipe().recent);
+  d.kitchen.repeat = 14;
+  assert(recipe().recent);
+  d.kitchen.repeat = 0;
+  assert(!recipe().recent);
+});
+test('Saved inventory combinations can be priced against empty stock. Reject malformed preferences', () => {
+  const d = P.demo(),
+    mix = P.recipes(d, 2, 120, '', true).find((r) => r.mixed);
+  assert(mix);
+  d.items = [];
+  d.kitchen = { stars: [mix.name], saved: [{ meal: '晚餐', names: [mix.name] }] };
+  assert(P.valid(d));
+  const again = P.recipes(d, 2, 120, '', 'restore').find((r) => r.name === mix.name);
+  assert(again);
+  assert(P.budget(d, [again]).toBuy.length > 0);
+  for (const bad of [
+    { repeat: -1 },
+    { history: [null] },
+    { aliases: [['abc', 'unknown']] },
+    { saved: [{}] },
+    { defaults: {} },
+  ])
+    assert(!P.valid({ ...d, kitchen: bad }));
 });

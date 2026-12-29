@@ -1397,3 +1397,130 @@ summary {
   text-align: left;
   max-width: 100%;
 }
+.kTools,
+.dishTools,
+.bookOpts,
+.savedCard div,
+.mapBox summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.kTools {
+  margin: 7px 0 2px;
+}
+.kTools button {
+  padding: 7px 5px;
+  font-size: 14px;
+}
+.kTools svg {
+  width: 14px;
+  height: 16px;
+}
+.kTools + .modepick {
+  margin-top: 5px;
+}
+.mapBox {
+  margin: 9px 0;
+  background: #eef1e7;
+  padding: 11px 13px;
+  border-radius: 14px;
+}
+.mapBox summary {
+  font-size: 14px;
+}
+.mapBox summary b {
+  color: var(--g);
+}
+.mapBox summary b:after {
+  content: ' ﹀';
+  font-size: 13px;
+}
+.dishLine,
+.savedCard {
+  border-radius: 17px;
+  background: #fffef9;
+  border: 1px solid var(--line);
+  padding: 0 11px 7px;
+  margin: 8px 0;
+}
+.dishLine.frozen {
+  border-color: #82a88c;
+  background: #f4faee;
+}
+.dishLine .course {
+  border: 0;
+  background: transparent;
+  padding: 9px 0 7px;
+  margin: 0;
+}
+.dishTools {
+  border-top: 1px solid #ebe7de;
+  padding-top: 5px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.dishTools small {
+  font-size: 12px;
+  flex: 1;
+  margin: 0;
+  color: #865325;
+}
+.dishTools button,
+.bookOpts button {
+  font-size: 13px;
+  border-radius: 10px;
+  padding: 9px 10px;
+  color: #22583d;
+  background: #edf1e6;
+}
+.dishTools .replace,
+.dishTools .pinned {
+  color: white;
+  background: var(--g);
+}
+.dishTools .like {
+  background: #fff1e4;
+  color: #93470e;
+}
+.bookOpts {
+  margin-top: 10px;
+}
+.bookOpts button {
+  flex: 1;
+}
+.savedCard {
+  padding: 13px 14px 3px;
+}
+.savedCard b {
+  display: block;
+  margin: 3px 0;
+  color: var(--g);
+}
+.savedCard .link {
+  padding: 9px 1px;
+  font-size: 14px;
+}
+#sheet .menubar .link {
+  padding: 9px 1px;
+  font-size: 14px;
+}
+#sheet .menubar svg {
+  width: 16px;
+}
+@media (max-width: 360px) {
+  .dishTools button {
+    font-size: 12px;
+    padding: 9px 7px;
+  }
+  .dishTools small {
+    flex-basis: 100%;
+  }
+  .dishTools button {
+    flex: 1;
+  }
+  #sheet .menubar .link {
+    font-size: 13px;
+  }
+}
