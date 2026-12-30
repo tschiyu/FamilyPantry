@@ -4,6 +4,9 @@ const P = Pantry,
   app = $('#app'),
   sheet = $('#sheet');
 const icons = {
+  home: 'M3 10 12 3l9 7M5 9v12h5v-7h4v7h5V9',
+  sun: 'M12 2v2M12 20v2M2 12h2M20 12h2M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0',
+  moon: 'M20 16a9 9 0 0 1-12-12 9 9 0 1 0 12 12z',
   pot: 'M2 9h20M4 9v7q0 4 4 4h8q4 0 4-4V9M5 6q7-3 14 0M11 3h2M10 13l2 2 2-2',
   search: 'M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
   user: 'M20 21v-2a8 6 0 0 0-16 0v2M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
@@ -68,7 +71,8 @@ let doc,
   checking = false,
   stamp = 0,
   noticeTimer,
-  tab = 0,
+  renderedDay = null,
+  tab = 5,
   cat = -1,
   query = '',
   search = false,
@@ -161,7 +165,7 @@ function local() {
   doc = raw ? JSON.parse(raw) : P.demo();
   if (!P.valid(doc)) throw Error('本機資料格式有誤，請確認備份。');
   store.setItem(localKey, JSON.stringify(doc));
-  tab = 0;
+  tab = 5;
   filters = { ...defaults(), ...P.kitchen(doc).defaults };
   app.innerHTML = '';
   render();
@@ -173,7 +177,7 @@ function accept(h) {
     home?.home !== h.home ||
     JSON.stringify(doc?.kitchen?.defaults) !== JSON.stringify(h.doc?.kitchen?.defaults)
   ) {
-    if (home?.home !== h.home) recent = {};
+    if (home?.home !== h.home) { recent = {}; tab = 5; reset(); }
     filters = { ...defaults(), ...P.kitchen(h.doc).defaults };
     app.innerHTML = '';
   }
@@ -1133,7 +1137,7 @@ function mealLabel() {
   }
 }
 function packing() {
-  return `<h1>分肉小幫手</h1><p>換算分裝數量，再一起存進冷凍庫。</p><form id="pack">${nameInput('')}<div class="grid">${num('總重量（克）', 'total', 1500, 1)}${num('每包（克）', 'each', 250, 1)}</div>
+  return `<div class="top"><h1>分肉小幫手</h1>${btn('tab:0', '返回庫存', 'link')}</div><p>換算分裝數量，再一起存進冷凍庫。</p><form id="pack">${nameInput('')}<div class="grid">${num('總重量（克）', 'total', 1500, 1)}${num('每包（克）', 'each', 250, 1)}</div>
  <div class="calc" id="calc"></div>${exp('')}${submit('確認分裝並入庫')}</form><h3>已分裝的冷凍品</h3>${
    doc.items
      .filter((x) => !x.cat && x.grams && x.qty)
@@ -1158,25 +1162,92 @@ function remember() {
     filters = { ...v, time: +v.time, paste: $('#paste').value };
   }
 }
+function quickSettings(meal) {
+  return { ...defaults(), ...P.kitchen(doc).defaults, wish: '', paste: '', meal };
+}
+function quickMeal(meal) {
+  if (!['午餐', '晚餐'].includes(meal)) return;
+  close();
+  filters = quickSettings(meal);
+  navigate(3);
+  const form = $('#recipe');
+  if (form.reportValidity()) suggest(Object.fromEntries(new FormData(form)));
+}
+function homeDashboard(d) {
+  const q = quickSettings('晚餐');
+  const weekday = new Date(d.today + 'T12:00:00').toLocaleDateString('zh-TW', { weekday: 'long' });
+  const mode = q.source === 'shop' ? '可補買食材' : q.strict ? '只選確定足量' : '只用現有庫存';
+  const metric = (a, icon, label, count, unit, kind, sub) =>
+    btn(a, `<span class="metricIcon">${I(icon)}</span><span class="metricLabel">${label}</span><span class="metricNumber">${count}<small>${unit}</small></span>${sub ? '<small class="metricSub">' + E(sub) + '</small>' : ''}`, 'dashMetric ' + kind);
+  const heading = (name, action, label) => `<div class="dashHeading"><h2>${name}</h2>${btn(action, label + I('arrow'), 'dashLink')}</div>`;
+  const slots = P.mealTypes.map((meal) => {
+    const e = d.entries.find((x) => x.meal === meal);
+    const record = d.todayRecords.filter((r) => r.meal === meal);
+    const report = e && scheduleView().plans.find((x) => x.entry.id === e.id);
+    const names = e ? e.names.join('、') : record.flatMap((r) => r.names).filter((x,i,a) => a.indexOf(x) === i).join('、');
+    const status = e ? e.done ? '已煮過' : report?.unresolved.length ? '待核對' : report?.toBuy.length ? '缺 ' + report.toBuy.length + ' 種' : report?.pending.length ? '份量待確認' : '已安排' : record.length ? '已記錄' : '未安排';
+    return btn(e ? 'todayPlan:' + e.id : record.length ? 'calendar' : 'todaySlot:' + meal,
+      `<span class="dashMealName">${meal}<small>${status}</small></span><span class="dashNames">${names ? E(names) : '＋ 安排菜單'}</span>${I('arrow')}`, 'dashSlot' + (names ? ' hasMeal' : ''));
+  }).join('');
+  const expiring = d.alerts.slice(0, 3).map((x) => {
+    const days = P.left(x);
+    return btn('edit:' + x.id, `${picture(x)}<span class="dashItemText"><b>${E(x.name)}</b><small>${E(P.cats[x.cat])} · ${E(x.expiry)}</small></span><span class="expiryTag ${days < 0 ? 'expired' : ''}">${days < 0 ? '已過期' : days === 0 ? '今日到期' : days + ' 天'}</span>`, 'dashExpiry');
+  }).join('');
+  const freq = d.frequent.slice(0, 4).map((r, i) => {
+    const rate = P.rating(doc, r.name);
+    return btn('freq:' + i, `<span class="dishDot">${I('book')}</span><span class="dashItemText"><b>${E(r.name)}</b><small>${rate.count ? '★ ' + rate.average.toFixed(1) + ' · ' : ''}上次 ${E(r.last.slice(5).replace('-', '/'))}</small></span><span class="freqCount">${r.count} 次</span>`, 'dashFrequent');
+  }).join('');
+  return `<div class="dashboard">
+    <section class="dashIntro">
+      <div class="dashGreeting"><small>${E(d.today.replaceAll('-', '/'))}　${E(weekday)}</small><h1>今天吃什麼？</h1><p>${E(home?.title || '我家')}的日常料理與食材</p>
+        ${btn('settings', '<i></i>' + E(failed ? '同步失敗' : home ? '家庭共用' : memoryOnly ? '暫存體驗' : '本機體驗') + I('down'), 'dashFamily' + (failed ? ' failed' : ''))}</div>
+    </section>
+    <section class="dashQuick"><div class="dashQuickTop"><span>一鍵推薦</span>${btn('tab:3', '調整配菜條件 ' + I('arrow'), 'dashLink')}</div>
+      <div class="dashMeals">
+        ${btn('quickMeal:午餐', I('sun')+'<span><b>午餐</b><small>幫我配菜</small></span>'+I('arrow'), 'mealQuick lunch')}
+        ${btn('quickMeal:晚餐', I('moon')+'<span><b>晚餐</b><small>幫我配菜</small></span>'+I('arrow'), 'mealQuick dinner')}
+      </div><small class="quickInfo">${q.adult} 大 ${q.kids} 小 · ${q.mains} 菜 ${q.soups} 湯 · ${mode}</small>
+    </section>
+    <section class="dashMetrics" aria-label="庫存摘要">
+      ${metric('tab:0','fridge','現有庫存',d.stockCount,'項','stockMetric','')}${metric('due','clock','效期提醒',d.alerts.length,'批','dueMetric',d.expired ? d.expired + ' 批已過期' : '')}${metric('tab:1','basket','待採買',d.shoppingCount,'項','shopMetric','')}
+    </section>
+    <section class="dashCard todayCard">${heading('今日菜單','calendar','每週菜單')}${slots}</section>
+    <section class="dashCard expiryCard">${heading('即將到期','due','查看全部')}${expiring || '<p class="dashEmpty">提醒範圍內沒有到期食材。</p>'}<small class="dashFoot">依效期優先排序 · 提前 ${doc.days} 天提醒</small></section>
+    <section class="dashCard frequentCard">${heading('常吃料理','homeSaved','收藏與紀錄')}${freq || '<p class="dashEmpty">記錄煮過的料理後，這裡會依次數整理常吃的菜。</p>'}</section>
+    <section class="dashCard recentCard">${heading('最近異動','history','完整紀錄')}${d.logs.map((l) => '<p class="dashLog">'+E(l)+'</p>').join('') || '<p class="dashEmpty">目前沒有異動紀錄。</p>'}</section>
+  </div>`;
+}
+function frequentDish(i) {
+  const r = P.dashboard(doc).frequent[+i];
+  if (!r) return;
+  const f = quickSettings('晚餐');
+  const dish = P.recipes(freeDoc(), +f.adult + +f.kids / 2, 120, '', 'restore').find((x) => x.name === r.name);
+  if (!dish) return ratingPanel([r.name], close);
+  const plan = mealBudget([dish]);
+  showMenu({ ...f, mains: dish.soup ? 0 : 1, soups: dish.soup ? 1 : 0, time: 120, strict: false, source: plan.toBuy.length ? 'shop' : 'stock' }, [[dish]], 0, true, close);
+}
+function addChooser() {
+  const option = (action, icon, name, desc) => btn(action, `<span class="addSymbol">${I(icon)}</span><span><b>${name}</b><small>${desc}</small></span>${I('arrow')}`, 'addChoice');
+  modal('新增', `<div class="addChoices">
+    ${option('addSingle','fridge','新增庫存','新增一樣食材或日用品')}
+    ${option('batch','plus','批次新增','一次登記多樣品項')}
+    ${option('common','box','常用食材','快速加入常用清單')}
+    ${option('addPacking','knife','分肉／分裝','按總重量及每包重量計算')}
+    ${option('extra','basket','新增採買','加入要購買的品項')}
+  </div>`);
+}
 function render() {
   if (user && !home?.home) return onboarding();
   if (!doc) return login();
   remember();
-  const n = doc.items.filter(due),
-    expired = n.filter((x) => P.left(x) < 0).length;
-  let title = expired
-    ? `${expired} 樣已過期${n.length > expired ? '・' + (n.length - expired) + ' 樣快到期' : ''}`
-    : n.length
-      ? `${n.length} 樣食材快到期`
-      : '近期沒有到期品項';
-  const { low, extra } = P.lists(doc),
-    pending = low.length + extra.length;
-  app.innerHTML = `<header>${btn('tab:0', I('pot') + '日常食庫', 'brand')}<div class="tools">${btn('search', I('search'), 'icon', '搜尋')}${btn('settings', I('user'), 'icon', '家庭與設定')}</div></header>
- <div class="layout"><aside class="${tab || search || soon ? 'hideMobile' : ''}"><div class="hero"><img alt="陽光灑進放滿新鮮食材的廚房" src="./assets/kitchen.webp">${btn('settings', `<i class="${failed ? 'bad' : ''}"></i>${E(failed ? '同步失敗' : home?.title || (memoryOnly ? '暫存體驗' : '本機體驗'))}${I('down')}`, 'family')}</div>
- <div class="alert">${btn('due', I('clock') + title)}${btn('quick', '找食譜 ' + I('arrow'))}</div>
- <div class="desktop stats">${btn('tab:0', `庫存品項<b>${doc.items.length}</b>`)}${btn('tab:1', `待採買<b>${pending}</b>`)}${btn('settings', `家庭成員<b>${home?.members?.length || 1}</b>`)}</div></aside>
- <main>${[stock, shop, null, recipes, packing][tab]()}</main></div>
- <nav>${['fridge', 'basket', 'plus', 'book', 'knife'].map((k, i) => btn(i === 2 ? 'add' : 'tab:' + i, I(k) + ['庫存', '採買', '', '食譜', '分肉'][i] + (i === 1 && pending ? `<sup>${pending}</sup>` : ''), i === 2 ? 'fab' : tab === i ? 'active' : '', i === 2 ? '新增' : '')).join('')}</nav>`;
+  const d = P.dashboard(doc), pending = d.shoppingCount;
+  renderedDay = d.today;
+  const nav = [[5, 'home', '首頁'], [0, 'fridge', '庫存'], [2, 'plus', ''], [3, 'book', '食譜'], [1, 'basket', '採買']];
+  const active = tab === 4 ? 0 : tab;
+  app.innerHTML = `<header>${btn('tab:5', I('pot') + '日常食庫', 'brand')}<div class="tools">${btn('search', I('search'), 'icon', '搜尋')}${btn('settings', I('user'), 'icon', '家庭與設定')}</div></header>
+  <div class="layout ${tab === 5 ? 'homeLayout' : 'workspaceLayout'}">${tab === 5 ? '<main>' + homeDashboard(d) + '</main>' : `<aside class="workspaceSide"><div class="workspaceFamily"><h2>${E(home?.title || '我家食庫')}</h2><small>${E(failed ? '同步失敗' : home ? '家庭共用' : '本機體驗')}</small></div>
+    ${btn('tab:5', I('home')+'<span>回到首頁</span>'+I('arrow'),'workspaceLink')}${btn('due', I('clock')+'<span>效期提醒</span><b>'+d.alerts.length+'</b>','workspaceLink')}${btn('calendar',I('book')+'<span>每週菜單</span>'+I('arrow'),'workspaceLink')}${btn('add',I('plus')+'<span>新增與分裝</span>'+I('arrow'),'workspaceLink')}</aside><main>${[stock, shop, null, recipes, packing][tab]()}</main>`}</div>
+  <nav aria-label="主要導覽">${nav.map(([i,k,label]) => `<button type="button" data-a="${i === 2 ? 'add' : 'tab:' + i}" class="${i === 2 ? 'fab' : active === i ? 'active' : ''}" ${i === 2 ? 'aria-label="新增"' : active === i ? 'aria-current="page"' : ''}>${I(k)}${label}${i === 1 && pending ? '<sup>'+pending+'</sup>' : ''}</button>`).join('')}</nav>`;
   calc();
   mealLabel();
 }
@@ -2045,7 +2116,7 @@ function upload() {
 function help() {
   modal(
     '使用說明',
-    `<h3>庫存</h3><p>批次新增支援每行一樣食材，沒填數量就記成有。新增或編輯時可記位置、開封狀態、常用食材與照片。同名庫存可合併查看，點開逐批調整。從異動紀錄復原最近一次庫存操作。按 ＋ 新增。預設只記有沒有，填品名即可。也能選「記數量」，單位可自訂或留白。知道每包有多少時，可填換算值。提醒只在 App 內顯示。</p><h3>採買</h3><p>數量小於或等於補貨門檻時，會自動出現在採買清單。點「買好了」即可入庫。</p><h3>食譜與分肉</h3><p>「每週菜單」支援四餐、預留食材、整週採買和家庭評分；「用庫存組菜」可篩選食材，挑選多道菜與湯。鮭魚、比目魚與鯖魚按 1 塊等於 1 片估算。只記「有」或單位不同也可配菜，打開「只選確定足量」才要求數量可計算。家庭偏好可儲存人數、道數、時間及不吃的食材。確認煮過後會減少近期重複推薦。點食譜庫可瀏覽 210 道菜、90 道湯，用菜名或食材搜尋，展開可看做法及參考連結。自動配菜時，選午餐或晚餐，再選只用現有庫存或可補買食材。可安排 0～6 菜與 0～3 湯，至少一道。小孩按半份估算。點菜名看做法，整餐合併缺料與用量。每個餐別暫存最近一組，重新載入後清除。分肉適用於新購入的食材，餘量另存一包。</p><h3>家庭共用</h3><p>管理員產生邀請碼後交給家人。每人用自己的信箱註冊，登入後選加入家庭。每 15 秒檢查更新，編輯時暫停。請定期匯出 JSON 到其他位置。</p><h3>加入主畫面</h3><p>部署後用 Safari 分享選單或 Chrome 選單選「加入主畫面」。</p>`,
+    `<h3>今日首頁</h3><p>午餐／晚餐一鍵推薦採用已儲存的家庭偏好。庫存、到期批次、採買數及今日菜單可直接點開；常吃料理依實際烹調紀錄統計。底部中央＋可選新增庫存、批次新增、常用食材、分肉／分裝及新增採買。</p><h3>庫存</h3><p>批次新增支援每行一樣食材，沒填數量就記成有。新增或編輯時可記位置、開封狀態、常用食材與照片。同名庫存可合併查看，點開逐批調整。從異動紀錄復原最近一次庫存操作。按 ＋ 新增。預設只記有沒有，填品名即可。也能選「記數量」，單位可自訂或留白。知道每包有多少時，可填換算值。提醒只在 App 內顯示。</p><h3>採買</h3><p>數量小於或等於補貨門檻時，會自動出現在採買清單。點「買好了」即可入庫。</p><h3>食譜與分肉</h3><p>「每週菜單」支援四餐、預留食材、整週採買和家庭評分；「用庫存組菜」可篩選食材，挑選多道菜與湯。鮭魚、比目魚與鯖魚按 1 塊等於 1 片估算。只記「有」或單位不同也可配菜，打開「只選確定足量」才要求數量可計算。家庭偏好可儲存人數、道數、時間及不吃的食材。確認煮過後會減少近期重複推薦。點食譜庫可瀏覽 210 道菜、90 道湯，用菜名或食材搜尋，展開可看做法及參考連結。自動配菜時，選午餐或晚餐，再選只用現有庫存或可補買食材。可安排 0～6 菜與 0～3 湯，至少一道。小孩按半份估算。點菜名看做法，整餐合併缺料與用量。每個餐別暫存最近一組，重新載入後清除。分肉適用於新購入的食材，餘量另存一包。</p><h3>家庭共用</h3><p>管理員產生邀請碼後交給家人。每人用自己的信箱註冊，登入後選加入家庭。每 15 秒檢查更新，編輯時暫停。請定期匯出 JSON 到其他位置。</p><h3>加入主畫面</h3><p>部署後用 Safari 分享選單或 Chrome 選單選「加入主畫面」。</p>`,
   );
 }
 const site = location.origin + location.pathname,
@@ -2068,7 +2139,7 @@ function login(mode = 'login') {
   close();
   home = doc = user = null;
   stamp++;
-  tab = 0;
+  tab = 5;
   reset();
   const sign = mode === 'register',
     forgot = mode === 'forgot';
@@ -2194,9 +2265,25 @@ async function command(a, id) {
     case 'quick':
       navigate(3);
       return;
+    case 'quickMeal':
+      return quickMeal(id);
+    case 'todaySlot':
+      return planEditor(P.date(), id);
+    case 'todayPlan':
+      return planDetails(id);
+    case 'freq':
+      return frequentDish(id);
+    case 'homeSaved':
+      navigate(3);
+      return savedMeals();
     case 'add':
+      return addChooser();
+    case 'addSingle':
       close();
-      return tab === 1 ? edit(null, true) : edit();
+      return edit();
+    case 'addPacking':
+      close();
+      return navigate(4);
     case 'batch':
       return batchEntry();
     case 'common':
@@ -2432,9 +2519,13 @@ async function init() {
 }
 run(init);
 setInterval(() => {
+  refreshDashboardDate();
   if (tab !== 4 || !$('#pack input[name=name]')?.value) sync();
 }, 15000);
+function refreshDashboardDate() {
+  if (doc && tab === 5 && !sheet.open && !busy && !document.hidden && renderedDay !== P.date()) render();
+}
 window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) sync();
+  if (!document.hidden) { refreshDashboardDate(); sync(); }
 });

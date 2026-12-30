@@ -144,3 +144,26 @@ test('opened stock is kept separate on replenishment and split remainder remains
   assert.equal(x.opened, '已開封');
   assert(P.valid(d));
 });
+
+test('dashboard counts safe stock groups, alert batches and shopping, frequency from real records', () => {
+  const d = P.empty();
+  d.items = [
+    P.item('鮭魚', 0, 2, '塊', 0, 2), P.item('鮭魚', 0, 1, '片', 0, 10),
+    P.item('鮭魚', 1, 1, '塊', 0, -1), P.item('蛋', 1, 0, '顆', 0, 1),
+  ];
+  d.shopping = [P.item('洋蔥', 2, 1, '顆', 0)];
+  P.recordCooking(d, [{name:'香煎鮭魚'},{name:'香煎鮭魚'}], {meal:'午餐'});
+  P.recordCooking(d, [{name:'番茄炒蛋'},{name:'香煎鮭魚'}], {meal:'晚餐'});
+  d.log = ['最新','第二','第三','更早'];
+  const original = JSON.stringify(d);
+  const a = P.dashboard(d);
+  assert.equal(a.stockCount, 1);
+  assert.equal(a.expired, 1);
+  assert.equal(a.alerts.length, 2);
+  assert.deepEqual(a.frequent.map(x=>[x.name,x.count]), [['香煎鮭魚',2],['番茄炒蛋',1]]);
+  assert.equal(a.shoppingCount, P.lists(d).low.length + P.lists(d).extra.length);
+  assert.equal(a.todayRecords.length, 2);
+  assert.deepEqual(a.logs, ['最新','第二','第三']);
+  assert.equal(JSON.stringify(d),original);
+  assert.deepEqual(P.dashboard(P.empty()).frequent,[]);
+});

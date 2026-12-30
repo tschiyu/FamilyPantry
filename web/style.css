@@ -1809,3 +1809,123 @@ summary {
   min-width: 0;
   padding: 9px 5px;
 }
+
+/* V3.0 · Today dashboard and unified quick-add. */
+.homeLayout,.workspaceLayout{min-width:0}
+.dashboard{display:grid;gap:14px;min-width:0}
+.dashboard section{min-width:0;margin:0}
+.dashIntro{position:relative;isolation:isolate;overflow:hidden;border-radius:22px;min-height:166px;display:flex;align-items:center;background:#e7eadc url('./assets/kitchen.webp') center right/cover no-repeat}
+.dashIntro:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#f5f5e9 0%,#f5f5e9ed 35%,#f5f5e9b0 53%,#f5f5e913 100%);z-index:-1}
+.dashGreeting{padding:20px;max-width:90%}
+.dashGreeting>small{display:block;color:#58684f;font-weight:650;font-size:12px;letter-spacing:.04em}
+.dashGreeting h1{font-size:clamp(25px,7vw,36px);letter-spacing:0;margin:7px 0 3px;font-weight:800}
+.dashGreeting p{font-size:13px;color:#4d5945;font-weight:550}
+.dashFamily{background:#fffdf2e8;border:1px solid #d6dbcd;border-radius:20px;font-size:11px;min-height:30px;padding:4px 9px;margin-top:12px}
+.dashFamily i{height:7px;width:7px;background:#478756;border-radius:100%}
+.dashFamily.failed i{background:#be4719}
+.dashFamily svg{width:14px;height:14px}
+.dashQuick{background:#fffdf8;border:1px solid var(--line);border-radius:20px;padding:14px}
+.dashQuickTop,.dashHeading{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.dashQuickTop>span{font-size:15px;font-weight:800;color:var(--g)}
+.dashLink{font-size:12px;font-weight:650;min-height:34px;white-space:nowrap;gap:2px}
+.dashLink svg{width:15px;height:15px}
+.dashMeals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:9px 0}
+.mealQuick{min-height:82px;border-radius:14px;padding:12px 9px;justify-content:flex-start;text-align:left;gap:8px;min-width:0}
+.mealQuick>svg:first-child{width:23px;height:23px}
+.mealQuick>svg:last-child{width:15px;height:15px;margin-left:auto}
+.mealQuick b,.mealQuick small{display:block}
+.mealQuick b{font-size:20px;line-height:1.3}
+.mealQuick small{font-size:11px;font-weight:550;white-space:nowrap}
+.mealQuick.lunch{background:#f3e7ca;color:#75521d}
+.mealQuick.dinner{background:#155337;color:#fff}
+.quickInfo{font-size:11px;color:var(--muted);display:block;text-align:center}
+.dashMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dashMetric{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;min-height:118px;padding:12px 9px 10px;border:1px solid var(--line);border-radius:16px;background:#fffdf8;text-align:left;gap:3px}
+.metricIcon{display:grid;place-items:center;width:33px;height:33px;border-radius:10px;background:#e4efdf;color:var(--g);margin-bottom:3px}
+.metricIcon svg{width:19px;height:19px}
+.metricLabel{font-size:12px;white-space:nowrap}
+.metricNumber{display:flex;align-items:baseline;gap:3px;font-size:27px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
+.metricNumber small{font-size:11px;color:#686d5e;font-weight:500}
+.metricSub{color:#a54b19;font-size:10px;line-height:1.3}
+.dueMetric .metricIcon{background:#f9e8d0;color:#9d511f}
+.dueMetric .metricNumber{color:#a04e20}
+.shopMetric .metricIcon{background:#ebe7d6;color:#766635}
+.dashCard{background:#fffdf8;border:1px solid var(--line);border-radius:20px;padding:14px}
+.dashHeading{margin-bottom:7px}
+.dashHeading h2{font-size:17px;letter-spacing:0;min-width:0}
+.dashSlot{width:100%;border-top:1px solid #ece9df;justify-content:flex-start;gap:10px;padding:10px 0;text-align:left;min-height:58px}
+.dashMealName{min-width:74px;flex-shrink:0;font-size:14px;font-weight:750}
+.dashMealName small{display:block;color:var(--muted);font-size:10px;font-weight:500}
+.dashSlot.hasMeal .dashMealName small{color:var(--orange)}
+.dashNames{flex:1;min-width:0;font-size:13px;color:#797668;font-weight:500}
+.dashSlot.hasMeal .dashNames{font-weight:650;color:var(--ink)}
+.dashSlot>svg{width:16px;height:16px;color:#82917e}
+.dashExpiry,.dashFrequent{width:100%;border-top:1px solid #ece9df;justify-content:flex-start;text-align:left;gap:9px;min-height:64px;padding:9px 0}
+.dashExpiry .food{width:39px;height:39px;border-radius:10px;flex-shrink:0}
+.dashItemText{flex:1;min-width:0}
+.dashItemText b{font-size:14px;color:var(--ink);display:block}
+.dashItemText small{display:block;font-size:11px;color:var(--muted);font-weight:500}
+.expiryTag{font-size:11px;white-space:nowrap;padding:5px 7px;background:#f6ead3;color:#91561f;border-radius:8px}
+.expiryTag.expired{background:#fae5dc;color:#a34024}
+.dashFoot{display:block;margin-top:8px;font-size:11px;color:var(--muted)}
+.dashEmpty{border-top:1px solid #ece9df;color:var(--muted);font-size:13px;line-height:1.7;padding:14px 1px}
+.dishDot{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#e6efe3;color:var(--g);flex-shrink:0}
+.dishDot svg{width:19px;height:19px}
+.freqCount{font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+.dashLog{border-top:1px solid #ece9df;padding:9px 0;font-size:12px;color:#5a6253;line-height:1.7}
+.workspaceSide{display:none}
+.addChoices{display:grid;gap:9px;margin-top:18px}
+.addChoice{width:100%;background:#fffdf8;border:1px solid var(--line);padding:13px 12px;border-radius:15px;gap:12px;text-align:left;justify-content:flex-start}
+.addSymbol{display:grid;place-items:center;width:44px;height:44px;background:#e8efe2;border-radius:13px;flex-shrink:0}
+.addChoice>span:nth-child(2){flex:1;min-width:0}
+.addChoice b{display:block;font-size:16px}
+.addChoice small{display:block;color:var(--muted);font-size:12px;font-weight:500}
+.addChoice>svg{width:19px;height:19px;color:#899681}
+nav .fab{background:var(--g);color:white}
+nav .active{position:relative}
+nav .active:after{content:"";width:15px;height:3px;background:var(--g);border-radius:3px;position:absolute;bottom:-4px}
+@media(max-width:359px){
+  .dashQuick,.dashCard{padding:11px}
+  .dashIntro{min-height:153px}
+  .dashGreeting{padding:16px}
+  .dashMetric{padding:10px 7px}
+  .metricLabel{font-size:11px}
+  .mealQuick{padding:10px 7px;gap:6px}
+  .mealQuick>svg:first-child{width:19px;height:19px}
+  .mealQuick>svg:last-child{width:12px;height:12px}
+  .mealQuick b{font-size:18px}
+}
+@media(min-width:850px){
+  .layout.homeLayout{display:block}
+  .dashboard{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+  .dashIntro,.dashQuick{min-height:205px}
+  .dashIntro:before{background:linear-gradient(90deg,#f5f5e9 0%,#f5f5e9ed 32%,#f5f5e994 61%,transparent 92%)}
+  .dashGreeting{padding:28px}
+  .dashQuick{padding:24px}
+  .dashMeals{gap:14px;margin:15px 0}
+  .mealQuick{min-height:96px;padding:16px}
+  .quickInfo{font-size:13px}
+  .dashMetrics{grid-column:1/-1;gap:16px}
+  .dashMetric{padding:16px 19px;display:grid;grid-template-columns:48px 1fr;grid-template-rows:auto auto auto;column-gap:14px;min-height:106px;align-items:center}
+  .metricIcon{grid-row:1/4;width:48px;height:48px;margin:0}
+  .metricIcon svg{width:25px;height:25px}
+  .metricLabel{font-size:14px}
+  .metricNumber{font-size:31px}
+  .metricSub{font-size:12px}
+  .dashCard{padding:20px}
+  .dashHeading h2{font-size:20px}
+  .dashLink{font-size:13px}
+  .dashboard .todayCard,.dashboard .expiryCard{min-height:315px}
+  .layout.workspaceLayout{grid-template-columns:minmax(200px,1fr) minmax(0,2.7fr);gap:32px}
+  .workspaceSide{display:block;background:#f2f2e8;border-radius:20px;padding:20px;border:1px solid #e4e6d8}
+  .workspaceFamily{padding:4px 5px 15px;border-bottom:1px solid #dce1d3;margin-bottom:10px}
+  .workspaceFamily h2{font-size:20px}
+  .workspaceFamily small{font-size:12px;color:var(--muted)}
+  .workspaceLink{padding:12px 6px;border-radius:8px;width:100%;text-align:left;justify-content:flex-start;min-height:48px;font-size:14px}
+  .workspaceLink span{flex:1}
+  .workspaceLink svg:last-child{width:16px}
+  .workspaceLink:hover{background:#e5eada}
+  .workspaceLayout main{max-width:780px;width:100%;margin:0 auto}
+}
+.mealQuick.dinner small{color:#e1eee3}
+.mealQuick.lunch small{color:#765821}

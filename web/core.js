@@ -505,6 +505,35 @@ const Pantry = (() => {
       throw Error('重量請填 1 到 999999 之間的整數');
     return { bags: Math.floor(total / each), rest: total % each };
   }
+  // Read-only dashboard projection. Count stock by product/category, alerts by batch.
+  function dashboard(d) {
+    const today = date();
+    const available = d.items.filter((x) => x.qty > 0 && left(x) >= 0);
+    const alerts = d.items.filter((x) => x.qty > 0 && left(x) <= d.days)
+      .sort((a, b) => left(a) - left(b) || a.name.localeCompare(b.name));
+    const { low, extra } = lists(d);
+    const records = kitchen(d).history;
+    const frequency = new Map();
+    for (const r of records) {
+      if (r.day > today) continue;
+      for (const name of new Set(r.names)) {
+        const f = frequency.get(name) || { name, count: 0, last: r.day };
+        f.count++;
+        if (r.day > f.last) f.last = r.day;
+        frequency.set(name, f);
+      }
+    }
+    const entries = calendar(d).entries.filter((e) => e.day === today);
+    return {
+      today, stockCount: groupStock(available).length, alerts,
+      expired: alerts.filter((x) => left(x) < 0).length,
+      shoppingCount: low.length + extra.length,
+      entries, todayRecords: records.filter((r) => r.day === today),
+      frequent: [...frequency.values()].sort((a, b) =>
+        b.count - a.count || b.last.localeCompare(a.last) || a.name.localeCompare(b.name)),
+      logs: d.log.slice(0, 3),
+    };
+  }
   function lists(d) {
     const groups = new Map(),
       extra = d.shopping;
@@ -3697,6 +3726,7 @@ const Pantry = (() => {
     valid,
     split,
     lists,
+    dashboard,
     buy,
     fresh,
     kitchen,
